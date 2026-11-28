@@ -145,6 +145,15 @@ export type PluginCommandContext = {
   channelId?: ChannelId;
   /** Whether the sender is on the allowlist */
   isAuthorizedSender: boolean;
+  /**
+   * Whether the sender is an owner (commands.ownerAllowFrom, or the channel allowlist when
+   * no owner list is configured). Wildcard allowlists never make a sender an owner.
+   */
+  senderIsOwner?: boolean;
+  /** Whether the command was sent from a group/channel conversation instead of a DM. */
+  isGroup?: boolean;
+  /** Gateway operator scopes when the command comes from an internal gateway client. */
+  gatewayClientScopes?: string[];
   /** Raw command arguments after the command name */
   args?: string;
   /** The full normalized command body */

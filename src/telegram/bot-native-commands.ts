@@ -1,5 +1,6 @@
 import type { Bot, Context } from "grammy";
 import { resolveChunkMode } from "../auto-reply/chunk.js";
+import { resolveCommandAuthorization } from "../auto-reply/command-auth.js";
 import type { CommandArgs } from "../auto-reply/commands-registry.js";
 import {
   buildCommandTextFromArgs,
@@ -703,6 +704,20 @@ export const registerTelegramNativeCommands = ({
             ? buildTelegramGroupFrom(chatId, threadSpec.id)
             : `telegram:${chatId}`;
           const to = `telegram:${chatId}`;
+          const { senderIsOwner } = resolveCommandAuthorization({
+            ctx: {
+              Provider: "telegram",
+              Surface: "telegram",
+              SenderId: senderId || undefined,
+              SenderUsername: auth.senderUsername || undefined,
+              From: from,
+              To: to,
+              AccountId: accountId,
+              ChatType: isGroup ? "group" : "direct",
+            },
+            cfg,
+            commandAuthorized,
+          });
 
           const result = await executePluginCommand({
             command: match.command,
@@ -710,6 +725,8 @@ export const registerTelegramNativeCommands = ({
             senderId,
             channel: "telegram",
             isAuthorizedSender: commandAuthorized,
+            senderIsOwner,
+            isGroup,
             commandBody,
             config: cfg,
             from,

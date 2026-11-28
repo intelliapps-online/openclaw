@@ -1,6 +1,10 @@
 import os from "node:os";
-import type { OpenClawPluginApi } from "openclaw/plugin-sdk";
-import { approveDevicePairing, listDevicePairing } from "openclaw/plugin-sdk";
+import type { OpenClawPluginApi, PluginCommandContext } from "openclaw/plugin-sdk";
+import {
+  approveDevicePairing,
+  issueDeviceBootstrapToken,
+  listDevicePairing,
+} from "openclaw/plugin-sdk";
 import qrcode from "qrcode-terminal";
 
 function renderQrAscii(data: string): Promise<string> {
@@ -19,20 +23,14 @@ type DevicePairPluginConfig = {
 
 type SetupPayload = {
   url: string;
-  token?: string;
-  password?: string;
+  // Short-lived, single-device bootstrap token (never the gateway token/password). It is
+  // sent under `token` so existing mobile clients pass it through as connect auth.
+  token: string;
 };
 
 type ResolveUrlResult = {
   url?: string;
   source?: string;
-  error?: string;
-};
-
-type ResolveAuthResult = {
-  token?: string;
-  password?: string;
-  label?: string;
   error?: string;
 };
 
@@ -216,55 +214,24 @@ function parsePossiblyNoisyJsonObject(raw: string): Record<string, unknown> {
   }
 }
 
-function resolveAuth(cfg: OpenClawPluginApi["config"]): ResolveAuthResult {
-  const mode = cfg.gateway?.auth?.mode;
-  const token =
-    pickFirstDefined([
-      process.env.OPENCLAW_GATEWAY_TOKEN,
-      process.env.CLAWDBOT_GATEWAY_TOKEN,
-      cfg.gateway?.auth?.token,
-    ]) ?? undefined;
-  const password =
-    pickFirstDefined([
-      process.env.OPENCLAW_GATEWAY_PASSWORD,
-      process.env.CLAWDBOT_GATEWAY_PASSWORD,
-      cfg.gateway?.auth?.password,
-    ]) ?? undefined;
+const PAIRING_GATEWAY_SCOPES = new Set(["operator.admin", "operator.pairing"]);
 
-  if (mode === "token" || mode === "password") {
-    return resolveRequiredAuth(mode, { token, password });
+function resolvePairCommandDenial(ctx: PluginCommandContext): string | null {
+  if (ctx.isGroup) {
+    return "⚠️ /pair only works in a direct message with the bot.";
   }
-  if (token) {
-    return { token, label: "token" };
-  }
-  if (password) {
-    return { password, label: "password" };
-  }
-  return { error: "Gateway auth is not configured (no token or password)." };
-}
-
-function pickFirstDefined(candidates: Array<string | undefined>): string | null {
-  for (const value of candidates) {
-    const trimmed = value?.trim();
-    if (trimmed) {
-      return trimmed;
-    }
+  const gatewayOperatorCanPair = (ctx.gatewayClientScopes ?? []).some((scope) =>
+    PAIRING_GATEWAY_SCOPES.has(scope),
+  );
+  if (ctx.senderIsOwner !== true && !gatewayOperatorCanPair) {
+    return "⚠️ /pair is restricted to owners. Add your sender id to commands.ownerAllowFrom to use it.";
   }
   return null;
 }
 
-function resolveRequiredAuth(
-  mode: "token" | "password",
-  values: { token?: string; password?: string },
-): ResolveAuthResult {
-  if (mode === "token") {
-    return values.token
-      ? { token: values.token, label: "token" }
-      : { error: "Gateway auth is set to token, but no token is configured." };
-  }
-  return values.password
-    ? { password: values.password, label: "password" }
-    : { error: "Gateway auth is set to password, but no password is configured." };
+function formatTtl(ms: number): string {
+  const minutes = Math.max(1, Math.round(ms / 60_000));
+  return `${minutes} minute${minutes === 1 ? "" : "s"}`;
 }
 
 async function resolveGatewayUrl(api: OpenClawPluginApi): Promise<ResolveUrlResult> {
@@ -335,7 +302,14 @@ function encodeSetupCode(payload: SetupPayload): string {
   return base64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
 
-function formatSetupReply(payload: SetupPayload, authLabel: string): string {
+function formatSetupFooter(payload: SetupPayload, expiresInMs: number): string[] {
+  return [
+    `Gateway: ${payload.url}`,
+    `Expires: in ${formatTtl(expiresInMs)} (works for one device; it still needs /pair approve)`,
+  ];
+}
+
+function formatSetupReply(payload: SetupPayload, expiresInMs: number): string {
   const setupCode = encodeSetupCode(payload);
   return [
     "Pairing setup code generated.",
@@ -347,18 +321,19 @@ function formatSetupReply(payload: SetupPayload, authLabel: string): string {
     "Setup code:",
     setupCode,
     "",
-    `Gateway: ${payload.url}`,
-    `Auth: ${authLabel}`,
+    ...formatSetupFooter(payload, expiresInMs),
   ].join("\n");
 }
 
-function formatSetupInstructions(): string {
+function formatSetupInstructions(expiresInMs: number): string {
   return [
     "Pairing setup code generated.",
     "",
     "1) Open the iOS app → Settings → Gateway",
     "2) Paste the setup code from my next message and tap Connect",
     "3) Back here, run /pair approve",
+    "",
+    `The code expires in ${formatTtl(expiresInMs)} and works for one device.`,
   ].join("\n");
 }
 
@@ -368,6 +343,8 @@ type PendingPairingRequest = {
   displayName?: string;
   platform?: string;
   remoteIp?: string;
+  role?: string;
+  scopes?: string[];
   ts?: number;
 };
 
@@ -380,10 +357,14 @@ function formatPendingRequests(pending: PendingPairingRequest[]): string {
     const label = req.displayName?.trim() || req.deviceId;
     const platform = req.platform?.trim();
     const ip = req.remoteIp?.trim();
+    const role = req.role?.trim();
+    const scopes = (req.scopes ?? []).filter((scope) => scope.trim());
     const parts = [
       `- ${req.requestId}`,
       label ? `name=${label}` : null,
       platform ? `platform=${platform}` : null,
+      role ? `role=${role}` : null,
+      scopes.length > 0 ? `scopes=${scopes.join(",")}` : null,
       ip ? `ip=${ip}` : null,
     ].filter(Boolean);
     lines.push(parts.join(" · "));
@@ -405,6 +386,16 @@ export default function register(api: OpenClawPluginApi) {
           action || "new"
         }`,
       );
+
+      const denial = resolvePairCommandDenial(ctx);
+      if (denial) {
+        api.logger.warn?.(
+          `device-pair: /pair denied channel=${ctx.channel} sender=${ctx.senderId ?? "unknown"} group=${
+            ctx.isGroup === true
+          } owner=${ctx.senderIsOwner === true}`,
+        );
+        return { text: denial };
+      }
 
       if (action === "status" || action === "pending") {
         const list = await listDevicePairing();
@@ -447,12 +438,9 @@ export default function register(api: OpenClawPluginApi) {
         const label = approved.device.displayName?.trim() || approved.device.deviceId;
         const platform = approved.device.platform?.trim();
         const platformLabel = platform ? ` (${platform})` : "";
-        return { text: `✅ Paired ${label}${platformLabel}.` };
-      }
-
-      const auth = resolveAuth(api.config);
-      if (auth.error) {
-        return { text: `Error: ${auth.error}` };
+        const role = pending.role?.trim();
+        const roleLabel = role ? ` as ${role}` : "";
+        return { text: `✅ Paired ${label}${platformLabel}${roleLabel}.` };
       }
 
       const urlResult = await resolveGatewayUrl(api);
@@ -460,16 +448,16 @@ export default function register(api: OpenClawPluginApi) {
         return { text: `Error: ${urlResult.error ?? "Gateway URL unavailable."}` };
       }
 
+      const bootstrap = await issueDeviceBootstrapToken();
+      const expiresInMs = Math.max(0, bootstrap.expiresAtMs - Date.now());
       const payload: SetupPayload = {
         url: urlResult.url,
-        token: auth.token,
-        password: auth.password,
+        token: bootstrap.token,
       };
 
       if (action === "qr") {
         const setupCode = encodeSetupCode(payload);
         const qrAscii = await renderQrAscii(setupCode);
-        const authLabel = auth.label ?? "auth";
 
         const channel = ctx.channel;
         const target = ctx.senderId?.trim() || ctx.from?.trim() || ctx.to?.trim() || "";
@@ -490,8 +478,7 @@ export default function register(api: OpenClawPluginApi) {
               );
               return {
                 text: [
-                  `Gateway: ${payload.url}`,
-                  `Auth: ${authLabel}`,
+                  ...formatSetupFooter(payload, expiresInMs),
                   "",
                   "After scanning, come back here and run `/pair approve` to complete pairing.",
                 ].join("\n"),
@@ -509,8 +496,7 @@ export default function register(api: OpenClawPluginApi) {
         // Render based on channel capability
         api.logger.info?.(`device-pair: QR fallback channel=${channel} target=${target}`);
         const infoLines = [
-          `Gateway: ${payload.url}`,
-          `Auth: ${authLabel}`,
+          ...formatSetupFooter(payload, expiresInMs),
           "",
           "After scanning, run `/pair approve` to complete pairing.",
         ];
@@ -531,7 +517,6 @@ export default function register(api: OpenClawPluginApi) {
 
       const channel = ctx.channel;
       const target = ctx.senderId?.trim() || ctx.from?.trim() || ctx.to?.trim() || "";
-      const authLabel = auth.label ?? "auth";
 
       if (channel === "telegram" && target) {
         try {
@@ -550,7 +535,7 @@ export default function register(api: OpenClawPluginApi) {
               )})`,
             );
           }
-          await send(target, formatSetupInstructions(), {
+          await send(target, formatSetupInstructions(expiresInMs), {
             ...(ctx.messageThreadId != null ? { messageThreadId: ctx.messageThreadId } : {}),
             ...(ctx.accountId ? { accountId: ctx.accountId } : {}),
           });
@@ -570,7 +555,7 @@ export default function register(api: OpenClawPluginApi) {
       }
 
       return {
-        text: formatSetupReply(payload, authLabel),
+        text: formatSetupReply(payload, expiresInMs),
       };
     },
   });

@@ -234,6 +234,9 @@ export async function executePluginCommand(params: {
   channel: string;
   channelId?: PluginCommandContext["channelId"];
   isAuthorizedSender: boolean;
+  senderIsOwner?: boolean;
+  isGroup?: boolean;
+  gatewayClientScopes?: string[];
   commandBody: string;
   config: OpenClawConfig;
   from?: PluginCommandContext["from"];
@@ -260,6 +263,9 @@ export async function executePluginCommand(params: {
     channel,
     channelId: params.channelId,
     isAuthorizedSender,
+    senderIsOwner: params.senderIsOwner === true,
+    isGroup: params.isGroup === true,
+    gatewayClientScopes: params.gatewayClientScopes,
     args: sanitizedArgs,
     commandBody,
     config,

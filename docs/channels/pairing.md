@@ -62,12 +62,14 @@ If you use the `device-pair` plugin, you can do first-time device pairing entire
 4. Paste the setup code and connect.
 5. Back in Telegram: `/pair approve`
 
+`/pair` (including `/pair approve`, `/pair pending`, and `/pair qr`) only runs for owner senders in a direct message with the bot. Owners come from `commands.ownerAllowFrom`, or from the channel `allowFrom` entries when no owner list is set; wildcard (`*`) entries and senders approved through the pairing store are not owners. In group chats the command refuses to run. From the Control UI, the gateway client needs the `operator.admin` or `operator.pairing` scope.
+
 The setup code is a base64-encoded JSON payload that contains:
 
 - `url`: the Gateway WebSocket URL (`ws://...` or `wss://...`)
-- `token`: a short-lived pairing token
+- `token`: a short-lived bootstrap token (never the gateway token or password)
 
-Treat the setup code like a password while it is valid.
+The bootstrap token expires after 10 minutes and binds to the first device that connects with it. It only lets that device file a pairing request; the device gets access after you approve it (`/pair approve` or `openclaw devices approve`). Treat the setup code like a password while it is valid.
 
 ### Approve a node device
 
@@ -83,6 +85,7 @@ Stored under `~/.openclaw/devices/`:
 
 - `pending.json` (short-lived; pending requests expire)
 - `paired.json` (paired devices + tokens)
+- `bootstrap.json` (short-lived setup-code bootstrap tokens)
 
 ### Notes
 

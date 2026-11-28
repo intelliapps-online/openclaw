@@ -15,6 +15,7 @@ Docs: https://docs.openclaw.ai
 
 ### Fixes
 
+- Security/Device pairing: `/pair` setup codes now carry a 10-minute, single-device bootstrap token instead of the gateway token or password, and `/pair` (including `/pair approve`) only runs for owner senders in direct messages. Senders authorized only by a wildcard `allowFrom` or the pairing store can no longer get gateway credentials or approve devices. Rotate the gateway token or password if non-owners could run `/pair` before this fix.
 - Gateway/Hooks: run BOOT.md startup checks per configured agent scope, including per-agent session-key resolution, startup-hook regression coverage, and non-success boot outcome logging for diagnosability. (#20569) thanks @mcaxtr.
 - Telegram: unify message-like inbound handling so `message` and `channel_post` share the same dedupe/access/media pipeline and remain behaviorally consistent. (#20591) Thanks @obviyus.
 - Heartbeat/Cron: skip interval heartbeats when `HEARTBEAT.md` is missing or empty and no tagged cron events are queued, while preserving cron-event fallback for queued tagged reminders. (#20461) thanks @vikpos.

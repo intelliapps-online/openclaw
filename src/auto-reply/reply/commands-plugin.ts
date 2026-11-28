@@ -6,6 +6,7 @@
  */
 
 import { matchPluginCommand, executePluginCommand } from "../../plugins/commands.js";
+import { isInternalMessageChannel } from "../../utils/message-channel.js";
 import type { CommandHandler, CommandHandlerResult } from "./commands-types.js";
 
 /**
@@ -29,6 +30,10 @@ export const handlePluginCommand: CommandHandler = async (
     return null;
   }
 
+  const gatewayClientScopes = isInternalMessageChannel(command.channel)
+    ? (params.ctx.GatewayClientScopes ?? [])
+    : undefined;
+
   // Execute the plugin command (always returns a result)
   const result = await executePluginCommand({
     command: match.command,
@@ -37,6 +42,9 @@ export const handlePluginCommand: CommandHandler = async (
     channel: command.channel,
     channelId: command.channelId,
     isAuthorizedSender: command.isAuthorizedSender,
+    senderIsOwner: command.senderIsOwner,
+    isGroup: params.isGroup,
+    gatewayClientScopes,
     commandBody: command.commandBodyNormalized,
     config: cfg,
     from: command.from,
