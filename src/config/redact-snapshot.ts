@@ -1,3 +1,4 @@
+import JSON5 from "json5";
 import { createSubsystemLogger } from "../logging/subsystem.js";
 import { isSensitiveConfigPath, type ConfigUiHints } from "./schema.hints.js";
 import type { ConfigFileSnapshot } from "./types.openclaw.js";
@@ -15,15 +16,6 @@ function isSensitivePath(path: string): boolean {
 
 function isEnvVarPlaceholder(value: string): boolean {
   return ENV_VAR_PLACEHOLDER_PATTERN.test(value.trim());
-}
-
-function isExtensionPath(path: string): boolean {
-  return (
-    path === "plugins" ||
-    path.startsWith("plugins.") ||
-    path === "channels" ||
-    path.startsWith("channels.")
-  );
 }
 
 function isExplicitlyNonSensitivePath(hints: ConfigUiHints | undefined, paths: string[]): boolean {
@@ -115,6 +107,10 @@ function collectSensitiveValues(obj: unknown, hints?: ConfigUiHints): string[] {
 /**
  * Worker for redactObject() and collectSensitiveValues().
  * Used when there are ConfigUiHints available.
+ *
+ * Paths that are not covered by the hint lookup fall back to the pattern
+ * based detection, so an untagged secret (plugin, channel, or core) fails
+ * closed instead of being copied through unchanged.
  */
 function redactObjectWithLookup(
   obj: unknown,
@@ -130,9 +126,6 @@ function redactObjectWithLookup(
   if (Array.isArray(obj)) {
     const path = `${prefix}[]`;
     if (!lookup.has(path)) {
-      if (!isExtensionPath(prefix)) {
-        return obj;
-      }
       return redactObjectGuessing(obj, prefix, values, hints);
     }
     return obj.map((item) => {
@@ -164,7 +157,7 @@ function redactObjectWithLookup(
           break;
         }
       }
-      if (!matched && isExtensionPath(path)) {
+      if (!matched) {
         const markedNonSensitive = isExplicitlyNonSensitivePath(hints, [path, wildcardPath]);
         if (
           typeof value === "string" &&
@@ -240,16 +233,68 @@ function redactObjectGuessing(
   return obj;
 }
 
+function collectStrings(value: unknown, out: string[]): void {
+  if (typeof value === "string") {
+    out.push(value);
+  } else if (Array.isArray(value)) {
+    for (const item of value) {
+      collectStrings(item, out);
+    }
+  } else if (value && typeof value === "object") {
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      out.push(key);
+      collectStrings(item, out);
+    }
+  }
+}
+
+function containsAnyValue(haystacks: string[], values: string[]): boolean {
+  return haystacks.some((haystack) => values.some((value) => haystack.includes(value)));
+}
+
 /**
  * Replace known sensitive values in a raw JSON5 string with the sentinel.
- * Values are replaced longest-first to avoid partial matches.
+ *
+ * Only whole string literals are replaced: substring replacement would corrupt
+ * unrelated text when a sensitive value is short (e.g. an env value of "1").
+ * If a sensitive value still appears anywhere afterwards (inside a longer
+ * string, a comment, or in an escaped form), returns null so the caller drops
+ * `raw` rather than leaking it.
  */
-function redactRawText(raw: string, config: unknown, hints?: ConfigUiHints): string {
-  const sensitiveValues = collectSensitiveValues(config, hints);
+function redactRawText(raw: string, config: unknown, hints?: ConfigUiHints): string | null {
+  const sensitiveValues = [...new Set(collectSensitiveValues(config, hints))].filter(
+    (value) => value.length > 0,
+  );
   sensitiveValues.sort((a, b) => b.length - a.length);
   let result = raw;
   for (const value of sensitiveValues) {
-    result = result.replaceAll(value, REDACTED_SENTINEL);
+    const bodies = new Set([value, JSON.stringify(value).slice(1, -1)]);
+    for (const quote of ['"', "'"]) {
+      for (const body of bodies) {
+        result = result.replaceAll(
+          `${quote}${body}${quote}`,
+          `${quote}${REDACTED_SENTINEL}${quote}`,
+        );
+      }
+    }
+  }
+
+  const textSegments = result.split(REDACTED_SENTINEL);
+  const escapedValues = sensitiveValues.map((value) => JSON.stringify(value).slice(1, -1));
+  if (containsAnyValue(textSegments, [...sensitiveValues, ...escapedValues])) {
+    return null;
+  }
+  let reparsed: unknown;
+  try {
+    reparsed = JSON5.parse(result);
+  } catch {
+    return null;
+  }
+  const parsedStrings: string[] = [];
+  collectStrings(reparsed, parsedStrings);
+  const parsedSegments = parsedStrings.flatMap((value) => value.split(REDACTED_SENTINEL));
+  if (containsAnyValue(parsedSegments, sensitiveValues)) {
+    return null;
   }
   return result;
 }
@@ -408,9 +453,6 @@ function restoreRedactedValuesWithLookup(
     // sensitive string array in the config...
     const path = `${prefix}[]`;
     if (!lookup.has(path)) {
-      if (!isExtensionPath(prefix)) {
-        return incoming;
-      }
       return restoreRedactedValuesGuessing(incoming, original, prefix, hints);
     }
     const origArr = Array.isArray(original) ? original : [];
@@ -445,7 +487,7 @@ function restoreRedactedValuesWithLookup(
         break;
       }
     }
-    if (!matched && isExtensionPath(path)) {
+    if (!matched) {
       const markedNonSensitive = isExplicitlyNonSensitivePath(hints, [path, wildcardPath]);
       if (!markedNonSensitive && isSensitivePath(path) && value === REDACTED_SENTINEL) {
         result[key] = restoreOriginalValueOrThrow({ key, path, original: orig });

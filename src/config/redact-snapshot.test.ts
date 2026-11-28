@@ -683,7 +683,7 @@ describe("redactConfigSnapshot", () => {
     expect(resolved.gateway.auth.token).toBe("not-actually-secret-value");
   });
 
-  it("does not redact paths absent from uiHints (schema is single source of truth)", () => {
+  it("falls back to pattern detection for core paths absent from uiHints", () => {
     const hints: ConfigUiHints = {
       "some.other.path": { sensitive: true },
     };
@@ -693,8 +693,11 @@ describe("redactConfigSnapshot", () => {
     const result = redactConfigSnapshot(snapshot, hints);
     const gw = result.config.gateway as Record<string, Record<string, string>>;
     const resolved = result.resolved as Record<string, Record<string, Record<string, string>>>;
-    expect(gw.auth.password).toBe("not-in-hints-value");
-    expect(resolved.gateway.auth.password).toBe("not-in-hints-value");
+    expect(gw.auth.password).toBe(REDACTED_SENTINEL);
+    expect(resolved.gateway.auth.password).toBe(REDACTED_SENTINEL);
+    expect(result.raw).not.toContain("not-in-hints-value");
+    const restored = restoreRedactedValues(result.config, snapshot.config, hints);
+    expect(restored.gateway.auth.password).toBe("not-in-hints-value");
   });
 
   it("uses wildcard hints for array items", () => {
