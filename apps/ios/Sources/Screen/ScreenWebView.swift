@@ -131,7 +131,7 @@ private final class ScreenNavigationDelegate: NSObject, WKNavigationDelegate {
     weak var controller: ScreenController?
 
     func webView(
-        _: WKWebView,
+        _ webView: WKWebView,
         decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void)
     {
@@ -140,10 +140,15 @@ private final class ScreenNavigationDelegate: NSObject, WKNavigationDelegate {
             return
         }
 
-        // Intercept openclaw:// deep links.
+        // Intercept openclaw:// deep links. Arbitrary web pages shown in the canvas must not be
+        // able to raise agent prompts; only the bundled scaffold and the local canvas host may.
         if url.scheme?.lowercased() == "openclaw" {
             decisionHandler(.cancel)
-            self.controller?.onDeepLink?(url)
+            guard let controller = self.controller,
+                  let sourceURL = webView.url,
+                  controller.isTrustedCanvasDeepLinkSource(sourceURL)
+            else { return }
+            controller.onDeepLink?(url)
             return
         }
 

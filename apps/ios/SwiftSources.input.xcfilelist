@@ -12,6 +12,7 @@ Sources/Model/NodeAppModel.swift
 Sources/Model/NodeAppModel+Canvas.swift
 Sources/RootCanvas.swift
 Sources/RootTabs.swift
+Sources/Screen/AgentDeepLinkPromptAlert.swift
 Sources/Screen/ScreenController.swift
 Sources/Screen/ScreenRecordService.swift
 Sources/Screen/ScreenTab.swift

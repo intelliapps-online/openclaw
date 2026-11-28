@@ -280,6 +280,13 @@ final class ScreenController {
         return false
     }
 
+    func isTrustedCanvasDeepLinkSource(_ url: URL) -> Bool {
+        if url.isFileURL {
+            return self.isTrustedCanvasUIURL(url)
+        }
+        return self.isLocalNetworkCanvasURL(url)
+    }
+
     private func applyScrollBehavior() {
         guard let webView = self.activeWebView else { return }
         let trimmed = self.urlString.trimmingCharacters(in: .whitespacesAndNewlines)
