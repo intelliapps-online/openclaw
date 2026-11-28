@@ -435,6 +435,13 @@ export function createOpenClawCodingTools(options?: {
       sandboxFsBridge,
       workspaceDir: workspaceRoot,
       sandboxed: !!sandbox,
+      // The sandbox workspace is a writable bind mount, so it is never a plugin
+      // root; the agent workspace is used only when the container cannot write it.
+      pluginWorkspaceDir: sandbox
+        ? sandbox.workspaceAccess === "rw"
+          ? undefined
+          : sandbox.agentWorkspaceDir
+        : workspaceRoot,
       config: options?.config,
       pluginToolAllowlist: collectExplicitAllowlist([
         profilePolicy,
