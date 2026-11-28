@@ -175,10 +175,19 @@ export function resolveEnableState(
   if (config.allow.length > 0 && !config.allow.includes(id)) {
     return { enabled: false, reason: "not in allowlist" };
   }
+  const entry = config.entries[id];
+  // Workspace plugins are files in an agent-writable directory; only an explicit
+  // allow or entry opts them in (the default memory slot id must not).
+  if (origin === "workspace" && entry?.enabled !== true && !config.allow.includes(id)) {
+    return {
+      enabled: false,
+      reason:
+        entry?.enabled === false ? "disabled in config" : "workspace plugin (disabled by default)",
+    };
+  }
   if (config.slots.memory === id) {
     return { enabled: true };
   }
-  const entry = config.entries[id];
   if (entry?.enabled === true) {
     return { enabled: true };
   }

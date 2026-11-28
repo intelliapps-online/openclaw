@@ -46,6 +46,11 @@ export function resolvePluginTools(params: {
   context: OpenClawPluginToolContext;
   existingToolNames?: Set<string>;
   toolAllowlist?: string[];
+  /**
+   * Workspace to discover workspace-origin plugins from. Sandboxed contexts must
+   * pass a directory the sandbox cannot write; without one, none is used.
+   */
+  pluginWorkspaceDir?: string;
 }): AnyAgentTool[] {
   // Fast path: when plugins are effectively disabled, avoid discovery/jiti entirely.
   // This matters a lot for unit tests and for tool construction hot paths.
@@ -55,9 +60,13 @@ export function resolvePluginTools(params: {
     return [];
   }
 
+  const pluginWorkspaceDir =
+    params.pluginWorkspaceDir ??
+    (params.context.sandboxed ? undefined : params.context.workspaceDir);
   const registry = loadOpenClawPlugins({
     config: effectiveConfig,
-    workspaceDir: params.context.workspaceDir,
+    workspaceDir: pluginWorkspaceDir,
+    agentId: params.context.agentId,
     logger: createPluginLoaderLogger(log),
   });
 

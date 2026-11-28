@@ -20,6 +20,11 @@ import { loadPluginManifestRegistry } from "./manifest-registry.js";
 import { createPluginRegistry, type PluginRecord, type PluginRegistry } from "./registry.js";
 import { setActivePluginRegistry } from "./runtime.js";
 import { createPluginRuntime } from "./runtime/index.js";
+import {
+  resolvePluginDiscoveryWorkspace,
+  resolveSandboxWritableRoots,
+  resolveTrustedPluginSource,
+} from "./sandbox-writable-paths.js";
 import { validateJsonSchemaValue } from "./schema-validator.js";
 import type {
   OpenClawPluginDefinition,
@@ -33,6 +38,8 @@ export type PluginLoadResult = PluginRegistry;
 export type PluginLoadOptions = {
   config?: OpenClawConfig;
   workspaceDir?: string;
+  /** Agent that owns `workspaceDir`; defaults to the configured default agent. */
+  agentId?: string;
   logger?: PluginLogger;
   coreGatewayHandlers?: Record<string, GatewayRequestHandler>;
   cache?: boolean;
@@ -87,9 +94,10 @@ const resolvePluginSdkAccountIdAlias = (): string | null => {
 function buildCacheKey(params: {
   workspaceDir?: string;
   plugins: NormalizedPluginsConfig;
+  sandboxWritableRoots: readonly string[];
 }): string {
   const workspaceKey = params.workspaceDir ? resolveUserPath(params.workspaceDir) : "";
-  return `${workspaceKey}::${JSON.stringify(params.plugins)}`;
+  return `${workspaceKey}::${JSON.stringify(params.plugins)}::${JSON.stringify(params.sandboxWritableRoots)}`;
 }
 
 function validatePluginConfig(params: {
@@ -184,9 +192,18 @@ export function loadOpenClawPlugins(options: PluginLoadOptions = {}): PluginRegi
   const logger = options.logger ?? defaultLogger();
   const validateOnly = options.mode === "validate";
   const normalized = normalizePluginsConfig(cfg.plugins);
-  const cacheKey = buildCacheKey({
+  const sandboxWritableRoots = resolveSandboxWritableRoots(cfg);
+  const discoveryWorkspace = resolvePluginDiscoveryWorkspace({
+    config: cfg,
+    agentId: options.agentId,
     workspaceDir: options.workspaceDir,
+    writableRoots: sandboxWritableRoots,
+  });
+  const workspaceDir = discoveryWorkspace.workspaceDir;
+  const cacheKey = buildCacheKey({
+    workspaceDir,
     plugins: normalized,
+    sandboxWritableRoots,
   });
   const cacheEnabled = options.cache !== false;
   if (cacheEnabled) {
@@ -207,13 +224,22 @@ export function loadOpenClawPlugins(options: PluginLoadOptions = {}): PluginRegi
     coreGatewayHandlers: options.coreGatewayHandlers as Record<string, GatewayRequestHandler>,
   });
 
+  if (discoveryWorkspace.blockedReason) {
+    logger.warn(`[plugins] ${discoveryWorkspace.blockedReason}`);
+    registry.diagnostics.push({
+      level: "warn",
+      source: options.workspaceDir,
+      message: discoveryWorkspace.blockedReason,
+    });
+  }
+
   const discovery = discoverOpenClawPlugins({
-    workspaceDir: options.workspaceDir,
+    workspaceDir,
     extraPaths: normalized.loadPaths,
   });
   const manifestRegistry = loadPluginManifestRegistry({
     config: cfg,
-    workspaceDir: options.workspaceDir,
+    workspaceDir,
     cache: options.cache,
     candidates: discovery.candidates,
     diagnostics: discovery.diagnostics,
@@ -318,9 +344,35 @@ export function loadOpenClawPlugins(options: PluginLoadOptions = {}): PluginRegi
       continue;
     }
 
+    const trustedSource = resolveTrustedPluginSource({
+      source: candidate.source,
+      rootDir: candidate.rootDir,
+      writableRoots: sandboxWritableRoots,
+    });
+    if (!trustedSource.ok) {
+      logger.error(
+        `[plugins] ${record.id} not loaded from ${record.source}: ${trustedSource.reason}`,
+      );
+      record.status = "error";
+      record.error = trustedSource.reason;
+      registry.plugins.push(record);
+      seenIds.set(pluginId, candidate.origin);
+      registry.diagnostics.push({
+        level: "error",
+        pluginId: record.id,
+        source: record.source,
+        message: trustedSource.reason,
+      });
+      continue;
+    }
+
+    if (candidate.origin === "workspace") {
+      logger.warn(`[plugins] loading workspace plugin ${record.id} from ${trustedSource.source}`);
+    }
+
     let mod: OpenClawPluginModule | null = null;
     try {
-      mod = getJiti()(candidate.source) as OpenClawPluginModule;
+      mod = getJiti()(trustedSource.source) as OpenClawPluginModule;
     } catch (err) {
       logger.error(`[plugins] ${record.id} failed to load from ${record.source}: ${String(err)}`);
       record.status = "error";

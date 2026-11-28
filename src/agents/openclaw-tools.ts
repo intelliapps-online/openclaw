@@ -43,6 +43,8 @@ export function createOpenClawTools(options?: {
   sandboxFsBridge?: SandboxFsBridge;
   workspaceDir?: string;
   sandboxed?: boolean;
+  /** Plugin discovery workspace for sandboxed runs; must not be writable from the sandbox. */
+  pluginWorkspaceDir?: string;
   config?: OpenClawConfig;
   pluginToolAllowlist?: string[];
   /** Current channel ID for auto-threading (Slack). */
@@ -176,6 +178,7 @@ export function createOpenClawTools(options?: {
     },
     existingToolNames: new Set(tools.map((tool) => tool.name)),
     toolAllowlist: options?.pluginToolAllowlist,
+    pluginWorkspaceDir: options?.pluginWorkspaceDir,
   });
 
   return [...tools, ...pluginTools];
