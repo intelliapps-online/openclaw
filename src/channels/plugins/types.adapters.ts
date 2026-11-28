@@ -301,6 +301,16 @@ export type ChannelElevatedAdapter = {
     cfg: OpenClawConfig;
     accountId?: string | null;
   }) => Array<string | number> | undefined;
+  /**
+   * Sender identities elevated allowFrom entries are matched against (exact,
+   * case-insensitive). When set, display names, From/To, and slug variants are
+   * not consulted; use this for channels whose display names can be claimed by
+   * anyone.
+   */
+  resolveSenderIdentities?: (params: {
+    senderId?: string | null;
+    from?: string | null;
+  }) => string[];
 };
 
 export type ChannelCommandAdapter = {

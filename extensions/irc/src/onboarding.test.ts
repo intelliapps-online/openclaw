@@ -91,8 +91,8 @@ describe("irc onboarding", () => {
       select: selectFirstOption as WizardPrompter["select"],
       multiselect: vi.fn(async () => []),
       text: vi.fn(async ({ message }: { message: string }) => {
-        if (message === "IRC allowFrom (nick or nick!user@host)") {
-          return "Alice, Bob!ident@example.org";
+        if (message === "IRC allowFrom (nick!user@host)") {
+          return "Alice!~alice@example.org, Bob!ident@example.org";
         }
         throw new Error(`Unexpected prompt: ${message}`);
       }) as WizardPrompter["text"],
@@ -122,7 +122,10 @@ describe("irc onboarding", () => {
       accountId: "work",
     })) as CoreConfig;
 
-    expect(updated.channels?.irc?.allowFrom).toEqual(["alice", "bob!ident@example.org"]);
+    expect(updated.channels?.irc?.allowFrom).toEqual([
+      "alice!~alice@example.org",
+      "bob!ident@example.org",
+    ]);
     expect(updated.channels?.irc?.accounts?.work?.allowFrom).toBeUndefined();
   });
 });

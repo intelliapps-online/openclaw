@@ -54,10 +54,19 @@ describe("irc policy", () => {
       resolveIrcGroupSenderAllowed({
         groupPolicy: "allowlist",
         message,
-        outerAllowFrom: ["alice"],
+        outerAllowFrom: ["alice!ident@example.org"],
         innerAllowFrom: [],
       }),
     ).toBe(true);
+
+    expect(
+      resolveIrcGroupSenderAllowed({
+        groupPolicy: "allowlist",
+        message,
+        outerAllowFrom: ["alice"],
+        innerAllowFrom: [],
+      }),
+    ).toBe(false);
   });
 
   it('allows unconfigured channels when groupPolicy is "open"', () => {

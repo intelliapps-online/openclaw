@@ -12,6 +12,8 @@ import {
 import { listIrcAccountIds, resolveDefaultIrcAccountId, resolveIrcAccount } from "./accounts.js";
 import {
   isChannelTarget,
+  isIrcHostmask,
+  listIrcNonHostmaskEntries,
   normalizeIrcAllowEntry,
   normalizeIrcMessagingTarget,
 } from "./normalize.js";
@@ -170,20 +172,28 @@ async function promptIrcAllowFrom(params: {
 
   await params.prompter.note(
     [
-      "Allowlist IRC DMs by sender.",
+      "Allowlist IRC DMs by sender hostmask (nick!user@host).",
+      "A nick alone is not accepted: anyone can take a free nick.",
       "Examples:",
-      "- alice",
       "- alice!ident@example.org",
+      "- bob!~bob@203.0.113.7",
       "Multiple entries: comma-separated.",
     ].join("\n"),
     "IRC allowlist",
   );
 
   const raw = await params.prompter.text({
-    message: "IRC allowFrom (nick or nick!user@host)",
-    placeholder: "alice, bob!ident@example.org",
+    message: "IRC allowFrom (nick!user@host)",
+    placeholder: "alice!ident@example.org, bob!~bob@203.0.113.7",
     initialValue: existing[0] ? String(existing[0]) : undefined,
-    validate: (value) => (String(value ?? "").trim() ? undefined : "Required"),
+    validate: (value) => {
+      const entries = parseListInput(String(value ?? ""));
+      if (entries.length === 0) {
+        return "Required";
+      }
+      const invalid = listIrcNonHostmaskEntries(entries);
+      return invalid.length > 0 ? `Use nick!user@host (not: ${invalid.join(", ")})` : undefined;
+    },
   });
 
   const parsed = parseListInput(String(raw));
@@ -192,7 +202,7 @@ async function promptIrcAllowFrom(params: {
       parsed
         .map((entry) => normalizeIrcAllowEntry(entry))
         .map((entry) => entry.trim())
-        .filter(Boolean),
+        .filter((entry) => entry === "*" || isIrcHostmask(entry)),
     ),
   ];
   return setIrcAllowFrom(params.cfg, normalized);
