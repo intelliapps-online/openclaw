@@ -2,8 +2,15 @@ import { readChannelAllowFromStore } from "../../pairing/pairing-store.js";
 import { allowListMatches, normalizeAllowList, normalizeAllowListLower } from "./allow-list.js";
 import type { SlackMonitorContext } from "./context.js";
 
-export async function resolveSlackEffectiveAllowFrom(ctx: SlackMonitorContext) {
-  const storeAllowFrom = await readChannelAllowFromStore("slack").catch(() => []);
+export async function resolveSlackEffectiveAllowFrom(
+  ctx: SlackMonitorContext,
+  options?: { includePairingStore?: boolean },
+) {
+  // DM pairing approvals stay DM-only; channel command access comes from config alone.
+  const storeAllowFrom =
+    options?.includePairingStore === false
+      ? []
+      : await readChannelAllowFromStore("slack").catch(() => []);
   const allowFrom = normalizeAllowList([...ctx.allowFrom, ...storeAllowFrom]);
   const allowFromLower = normalizeAllowListLower(allowFrom);
   return { allowFrom, allowFromLower };

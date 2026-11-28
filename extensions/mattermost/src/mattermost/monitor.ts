@@ -379,15 +379,16 @@ export async function monitorMattermostProvider(opts: MonitorMattermostOpts = {}
     const groupPolicy = account.config.groupPolicy ?? defaultGroupPolicy ?? "allowlist";
     const configAllowFrom = normalizeAllowList(account.config.allowFrom ?? []);
     const configGroupAllowFrom = normalizeAllowList(account.config.groupAllowFrom ?? []);
-    const storeAllowFrom = normalizeAllowList(
-      await core.channel.pairing.readAllowFromStore("mattermost").catch(() => []),
-    );
+    // DM pairing approvals stay DM-only; channel sender and command access comes from config alone.
+    const storeAllowFrom =
+      kind === "direct"
+        ? normalizeAllowList(
+            await core.channel.pairing.readAllowFromStore("mattermost").catch(() => []),
+          )
+        : [];
     const effectiveAllowFrom = Array.from(new Set([...configAllowFrom, ...storeAllowFrom]));
     const effectiveGroupAllowFrom = Array.from(
-      new Set([
-        ...(configGroupAllowFrom.length > 0 ? configGroupAllowFrom : configAllowFrom),
-        ...storeAllowFrom,
-      ]),
+      new Set(configGroupAllowFrom.length > 0 ? configGroupAllowFrom : configAllowFrom),
     );
     const allowTextCommands = core.channel.commands.shouldHandleTextCommands({
       cfg,
@@ -892,14 +893,8 @@ export async function monitorMattermostProvider(opts: MonitorMattermostOpts = {}
       if (groupPolicy === "allowlist") {
         const configAllowFrom = normalizeAllowList(account.config.allowFrom ?? []);
         const configGroupAllowFrom = normalizeAllowList(account.config.groupAllowFrom ?? []);
-        const storeAllowFrom = normalizeAllowList(
-          await core.channel.pairing.readAllowFromStore("mattermost").catch(() => []),
-        );
         const effectiveGroupAllowFrom = Array.from(
-          new Set([
-            ...(configGroupAllowFrom.length > 0 ? configGroupAllowFrom : configAllowFrom),
-            ...storeAllowFrom,
-          ]),
+          new Set(configGroupAllowFrom.length > 0 ? configGroupAllowFrom : configAllowFrom),
         );
         // Drop when allowlist is empty (same as normal message handler)
         const allowed =

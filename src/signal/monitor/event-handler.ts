@@ -443,7 +443,9 @@ export function createSignalEventHandler(deps: SignalEventHandlerDeps) {
     const isGroup = Boolean(groupId);
     const storeAllowFrom = await readChannelAllowFromStore("signal").catch(() => []);
     const effectiveDmAllow = [...deps.allowFrom, ...storeAllowFrom];
-    const effectiveGroupAllow = [...deps.groupAllowFrom, ...storeAllowFrom];
+    // DM pairing approvals stay DM-only; group sender access comes from config alone.
+    const effectiveGroupAllow = [...deps.groupAllowFrom];
+    const commandOwnerAllow = isGroup ? deps.allowFrom : effectiveDmAllow;
     const dmAllowed =
       deps.dmPolicy === "open" ? true : isSignalSenderAllowed(sender, effectiveDmAllow);
 
@@ -502,13 +504,13 @@ export function createSignalEventHandler(deps: SignalEventHandlerDeps) {
     }
 
     const useAccessGroups = deps.cfg.commands?.useAccessGroups !== false;
-    const ownerAllowedForCommands = isSignalSenderAllowed(sender, effectiveDmAllow);
+    const ownerAllowedForCommands = isSignalSenderAllowed(sender, commandOwnerAllow);
     const groupAllowedForCommands = isSignalSenderAllowed(sender, effectiveGroupAllow);
     const hasControlCommandInMessage = hasControlCommand(messageText, deps.cfg);
     const commandGate = resolveControlCommandGate({
       useAccessGroups,
       authorizers: [
-        { configured: effectiveDmAllow.length > 0, allowed: ownerAllowedForCommands },
+        { configured: commandOwnerAllow.length > 0, allowed: ownerAllowedForCommands },
         { configured: effectiveGroupAllow.length > 0, allowed: groupAllowedForCommands },
       ],
       allowTextCommands: true,

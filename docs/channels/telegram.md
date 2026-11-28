@@ -148,6 +148,7 @@ curl "https://api.telegram.org/bot<bot_token>/getUpdates"
 
     `groupAllowFrom` is used for group sender filtering. If not set, Telegram falls back to `allowFrom`.
     `groupAllowFrom` entries must be numeric Telegram user IDs.
+    DM pairing approvals only authorize direct messages; they never satisfy `groupAllowFrom` or per-group/per-topic `allowFrom`.
 
     Example: allow any member in one specific group:
 
@@ -672,7 +673,7 @@ openclaw message send --channel telegram --target @name --message "hi"
 
   <Accordion title="Commands work partially or not at all">
 
-    - authorize your sender identity (pairing and/or numeric `allowFrom`)
+    - authorize your sender identity (pairing and/or numeric `allowFrom` for DMs; numeric `groupAllowFrom` or group `allowFrom` for groups)
     - command authorization still applies even when group policy is `open`
     - `setMyCommands failed` usually indicates DNS/HTTPS reachability issues to `api.telegram.org`
 
