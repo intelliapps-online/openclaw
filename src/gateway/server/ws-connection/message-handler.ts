@@ -2,6 +2,7 @@ import type { IncomingMessage } from "node:http";
 import os from "node:os";
 import type { WebSocket } from "ws";
 import { loadConfig } from "../../../config/config.js";
+import { verifyDeviceBootstrapToken } from "../../../infra/device-bootstrap.js";
 import {
   deriveDeviceIdFromPublicKey,
   normalizeDevicePublicKeyBase64Url,
@@ -599,9 +600,21 @@ export function attachGatewayWsMessageHandler(params: {
               role,
               scopes,
             });
+            const bootstrapCheck =
+              !tokenCheck.ok && devicePublicKey
+                ? await verifyDeviceBootstrapToken({
+                    token: connectParams.auth.token,
+                    deviceId: device.id,
+                    publicKey: devicePublicKey,
+                  })
+                : null;
             if (tokenCheck.ok) {
               authOk = true;
               authMethod = "device-token";
+              rateLimiter?.reset(clientIp, AUTH_RATE_LIMIT_SCOPE_DEVICE_TOKEN);
+            } else if (bootstrapCheck?.ok) {
+              authOk = true;
+              authMethod = "bootstrap-token";
               rateLimiter?.reset(clientIp, AUTH_RATE_LIMIT_SCOPE_DEVICE_TOKEN);
             } else {
               authResult = { ok: false, reason: "device_token_mismatch" };
@@ -627,7 +640,8 @@ export function attachGatewayWsMessageHandler(params: {
               role,
               scopes,
               remoteIp: reportedClientIp,
-              silent: isLocalClient,
+              // Bootstrap tokens come from chat setup codes; always require explicit approval.
+              silent: isLocalClient && authMethod !== "bootstrap-token",
             });
             const context = buildRequestContext();
             if (pairing.request.silent === true) {
