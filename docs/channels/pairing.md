@@ -47,6 +47,8 @@ Stored under `~/.openclaw/credentials/`:
 
 Treat these as sensitive (they gate access to your assistant).
 
+Approved DM senders are not added to group allowlists. Group sender access and group command authorization come only from config (`groupAllowFrom`, per-group `allowFrom`, or the `allowFrom` fallback).
+
 ## 2) Node device pairing (iOS/Android/macOS/headless nodes)
 
 Nodes connect to the Gateway as **devices** with `role: node`. The Gateway
