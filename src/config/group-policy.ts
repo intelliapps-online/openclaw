@@ -45,6 +45,7 @@ function resolveChannelGroupConfig(
 
 export type GroupToolPolicySender = {
   senderId?: string | null;
+  /** Never matched against toolsBySender keys: display names are free text chosen by the sender. */
   senderName?: string | null;
   senderUsername?: string | null;
   senderE164?: string | null;
@@ -58,6 +59,10 @@ function normalizeSenderKey(value: string): string {
   const withoutAt = trimmed.startsWith("@") ? trimmed.slice(1) : trimmed;
   return withoutAt.toLowerCase();
 }
+
+// Some platforms (e.g. Discord) allow all-digit usernames, which could collide with
+// numeric user IDs or phone-number keys of other senders.
+const ID_LIKE_KEY_RE = /^\+?\d+$/;
 
 export function resolveToolsBySender(
   params: {
@@ -92,24 +97,22 @@ export function resolveToolsBySender(
     }
   }
 
+  // Only platform-assigned identifiers are candidates; senderName is intentionally excluded.
   const candidates: string[] = [];
   const pushCandidate = (value?: string | null) => {
-    const trimmed = value?.trim();
-    if (!trimmed) {
-      return;
+    const key = value ? normalizeSenderKey(value) : "";
+    if (key) {
+      candidates.push(key);
     }
-    candidates.push(trimmed);
   };
   pushCandidate(params.senderId);
   pushCandidate(params.senderE164);
-  pushCandidate(params.senderUsername);
-  pushCandidate(params.senderName);
+  const usernameKey = params.senderUsername ? normalizeSenderKey(params.senderUsername) : "";
+  if (usernameKey && !ID_LIKE_KEY_RE.test(usernameKey)) {
+    candidates.push(usernameKey);
+  }
 
-  for (const candidate of candidates) {
-    const key = normalizeSenderKey(candidate);
-    if (!key) {
-      continue;
-    }
+  for (const key of candidates) {
     const match = normalized.get(key);
     if (match) {
       return match;

@@ -271,6 +271,7 @@ export async function handleIrcInbound(params: {
     ConversationLabel: fromLabel,
     SenderName: message.senderNick || undefined,
     SenderId: senderDisplay,
+    SenderUsername: message.senderNick || undefined,
     GroupSubject: message.isGroup ? message.target : undefined,
     GroupSystemPrompt: message.isGroup ? groupSystemPrompt : undefined,
     Provider: CHANNEL_ID,
