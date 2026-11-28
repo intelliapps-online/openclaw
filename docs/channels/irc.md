@@ -53,7 +53,7 @@ Config keys:
 - Per-channel controls (channel + sender + mention rules): `channels.irc.groups["#channel"]`
 - `channels.irc.groupPolicy="open"` allows unconfigured channels (**still mention-gated by default**)
 
-Allowlist entries can use nick or `nick!user@host` forms.
+Sender allowlist entries must be `"*"` or a full `nick!user@host` hostmask (for example `alice!~alice@203.0.113.7`). A nick alone is ignored, because anyone on the network can take a free nick; the gateway logs a warning at startup for any such entry. Use the hostmask from the bot logs (`irc: drop DM sender ...`) or from `/whois`.
 
 ### Common gotcha: `allowFrom` is for DMs, not channels
 
@@ -146,7 +146,7 @@ To reduce risk, restrict tools for that channel.
 
 ### Different tools per sender (owner gets more power)
 
-Use `toolsBySender` to apply a stricter policy to `"*"` and a looser one to your nick:
+Use `toolsBySender` to apply a stricter policy to `"*"` and a looser one to your own hostmask:
 
 ```json5
 {
@@ -159,7 +159,7 @@ Use `toolsBySender` to apply a stricter policy to `"*"` and a looser one to your
             "*": {
               deny: ["group:runtime", "group:fs", "gateway", "nodes", "cron", "browser"],
             },
-            eigen: {
+            "eigen!~eigen@203.0.113.7": {
               deny: ["gateway", "nodes", "cron"],
             },
           },
@@ -172,7 +172,7 @@ Use `toolsBySender` to apply a stricter policy to `"*"` and a looser one to your
 
 Notes:
 
-- `toolsBySender` keys can be a nick (e.g. `"eigen"`) or a full hostmask (`"eigen!~eigen@174.127.248.171"`) for stronger identity matching.
+- `toolsBySender` keys must be a full hostmask (for example `"eigen!~eigen@203.0.113.7"`). Nick-only keys never match, so a user who takes your nick still gets the `"*"` policy.
 - The first matching sender policy wins; `"*"` is the wildcard fallback.
 
 For more on group access vs mention-gating (and how they interact), see: [/channels/groups](/channels/groups).

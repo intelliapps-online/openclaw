@@ -20,6 +20,7 @@ import {
   normalizeIrcMessagingTarget,
   looksLikeIrcTargetId,
   isChannelTarget,
+  listIrcNonHostmaskEntries,
   normalizeIrcAllowEntry,
 } from "./normalize.js";
 import { ircOnboardingAdapter } from "./onboarding.js";
@@ -136,6 +137,27 @@ export const ircPlugin: ChannelPlugin<ResolvedIrcAccount, IrcProbe> = {
       if (groupPolicy === "open") {
         warnings.push(
           '- IRC channels: groupPolicy="open" allows all channels and senders (mention-gated). Prefer channels.irc.groupPolicy="allowlist" with channels.irc.groups.',
+        );
+      }
+      const ignoredEntries = [
+        ...listIrcNonHostmaskEntries(account.config.allowFrom).map(
+          (entry) => `allowFrom "${entry}"`,
+        ),
+        ...listIrcNonHostmaskEntries(account.config.groupAllowFrom).map(
+          (entry) => `groupAllowFrom "${entry}"`,
+        ),
+        ...Object.entries(account.config.groups ?? {}).flatMap(([group, groupConfig]) => [
+          ...listIrcNonHostmaskEntries(groupConfig?.allowFrom).map(
+            (entry) => `groups["${group}"].allowFrom "${entry}"`,
+          ),
+          ...listIrcNonHostmaskEntries(Object.keys(groupConfig?.toolsBySender ?? {})).map(
+            (entry) => `groups["${group}"].toolsBySender "${entry}"`,
+          ),
+        ]),
+      ];
+      if (ignoredEntries.length > 0) {
+        warnings.push(
+          `- IRC sender entries must be "*" or a full nick!user@host; nicks alone can be taken by anyone, so these entries are ignored: ${ignoredEntries.join(", ")}.`,
         );
       }
       if (!account.config.tls) {

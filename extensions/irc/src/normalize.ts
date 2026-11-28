@@ -77,24 +77,31 @@ export function formatIrcSenderId(message: IrcInboundMessage): string {
   return base;
 }
 
+const IRC_HOSTMASK_PATTERN = /^[^\s!@]+![^\s!@]+@[^\s!@]+$/u;
+
+/**
+ * True for a full `nick!user@host` identity. Nicks alone (and `nick!user`, whose
+ * user part the client picks) can be claimed by anyone on the network, so they
+ * never identify a sender.
+ */
+export function isIrcHostmask(value: string): boolean {
+  return IRC_HOSTMASK_PATTERN.test(value.trim());
+}
+
+/** Allowlist entries that can never match because they are not `*` or a full hostmask. */
+export function listIrcNonHostmaskEntries(entries?: Array<string | number>): string[] {
+  return normalizeIrcAllowlist(entries).filter((entry) => entry !== "*" && !isIrcHostmask(entry));
+}
+
 export function buildIrcAllowlistCandidates(message: IrcInboundMessage): string[] {
   const nick = message.senderNick.trim().toLowerCase();
   const user = message.senderUser?.trim().toLowerCase();
   const host = message.senderHost?.trim().toLowerCase();
-  const candidates = new Set<string>();
-  if (nick) {
-    candidates.add(nick);
+  if (!nick || !user || !host) {
+    return [];
   }
-  if (nick && user) {
-    candidates.add(`${nick}!${user}`);
-  }
-  if (nick && host) {
-    candidates.add(`${nick}@${host}`);
-  }
-  if (nick && user && host) {
-    candidates.add(`${nick}!${user}@${host}`);
-  }
-  return [...candidates];
+  const hostmask = `${nick}!${user}@${host}`;
+  return isIrcHostmask(hostmask) ? [hostmask] : [];
 }
 
 export function resolveIrcAllowlistMatch(params: {

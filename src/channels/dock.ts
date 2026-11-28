@@ -98,6 +98,15 @@ const formatDiscordAllowFrom = (allowFrom: Array<string | number>) =>
     )
     .filter(Boolean);
 
+const IRC_HOSTMASK_PATTERN = /^[^\s!@]+![^\s!@]+@[^\s!@]+$/u;
+
+// IRC nicks are first-come and can be taken by anyone on the network, so only the
+// server-stamped nick!user@host is treated as a sender identity.
+function resolveIrcSenderHostmask(senderId?: string | null): string | undefined {
+  const trimmed = senderId?.trim();
+  return trimmed && IRC_HOSTMASK_PATTERN.test(trimmed) ? trimmed : undefined;
+}
+
 function resolveDirectOrGroupChannelId(context: ChannelThreadingContext): string | undefined {
   const isDirect = context.ChatType?.toLowerCase() === "direct";
   return (isDirect ? (context.From ?? context.To) : context.To)?.trim() || undefined;
@@ -295,6 +304,12 @@ const DOCKS: Record<ChatChannelId, ChannelDock> = {
     streaming: {
       blockStreamingCoalesceDefaults: { minChars: 300, idleMs: 1000 },
     },
+    elevated: {
+      resolveSenderIdentities: ({ senderId }) => {
+        const hostmask = resolveIrcSenderHostmask(senderId);
+        return hostmask ? [hostmask] : [];
+      },
+    },
     config: {
       resolveAllowFrom: ({ cfg, accountId }) => {
         const channel = cfg.channels?.irc;
@@ -325,21 +340,20 @@ const DOCKS: Record<ChatChannelId, ChannelDock> = {
           groupIdCaseInsensitive: true,
         });
       },
-      resolveToolPolicy: ({ cfg, accountId, groupId, senderId, senderName, senderUsername }) => {
+      resolveToolPolicy: ({ cfg, accountId, groupId, senderId }) => {
         if (!groupId) {
           return undefined;
         }
         // IRC supports per-channel tool policies. Prefer the shared resolver so
-        // toolsBySender is honored consistently across surfaces.
+        // toolsBySender is honored consistently across surfaces. Only the full
+        // hostmask selects a per-sender policy; bare-nick keys never match.
         return resolveChannelGroupToolsPolicy({
           cfg,
           channel: "irc",
           groupId,
           accountId,
           groupIdCaseInsensitive: true,
-          senderId,
-          senderName,
-          senderUsername,
+          senderId: resolveIrcSenderHostmask(senderId),
         });
       },
     },

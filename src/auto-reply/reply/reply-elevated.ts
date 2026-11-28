@@ -1,7 +1,8 @@
 import { resolveAgentConfig } from "../../agents/agent-scope.js";
 import { getChannelDock } from "../../channels/dock.js";
 import { normalizeChannelId } from "../../channels/plugins/index.js";
-import { CHAT_CHANNEL_ORDER } from "../../channels/registry.js";
+import type { ChannelElevatedAdapter } from "../../channels/plugins/types.js";
+import { CHAT_CHANNEL_ORDER, normalizeChatChannelId } from "../../channels/registry.js";
 import type { AgentElevatedAllowFromConfig, OpenClawConfig } from "../../config/config.js";
 import { normalizeAtHashSlug } from "../../shared/string-normalization.js";
 import { INTERNAL_MESSAGE_CHANNEL } from "../../utils/message-channel.js";
@@ -53,6 +54,7 @@ function isApprovedElevatedSender(params: {
   ctx: MsgContext;
   allowFrom?: AgentElevatedAllowFromConfig;
   fallbackAllowFrom?: Array<string | number>;
+  resolveSenderIdentities?: ChannelElevatedAdapter["resolveSenderIdentities"];
 }): boolean {
   const rawAllow = resolveElevatedAllowList(
     params.allowFrom,
@@ -69,6 +71,19 @@ function isApprovedElevatedSender(params: {
   }
   if (allowTokens.some((entry) => entry === "*")) {
     return true;
+  }
+
+  if (params.resolveSenderIdentities) {
+    const identities = new Set(
+      params
+        .resolveSenderIdentities({ senderId: params.ctx.SenderId, from: params.ctx.From })
+        .map((identity) => normalizeAllowToken(identity))
+        .filter(Boolean),
+    );
+    return allowTokens.some((entry) => {
+      const normalized = normalizeAllowToken(stripSenderPrefix(entry));
+      return Boolean(normalized) && identities.has(normalized);
+    });
   }
 
   const tokens = new Set<string>();
@@ -155,19 +170,22 @@ export function resolveElevatedPermissions(params: {
     return { enabled, allowed: false, failures };
   }
 
-  const normalizedProvider = normalizeChannelId(params.provider);
-  const dockFallbackAllowFrom = normalizedProvider
-    ? getChannelDock(normalizedProvider)?.elevated?.allowFromFallback?.({
-        cfg: params.cfg,
-        accountId: params.ctx.AccountId,
-      })
+  const normalizedProvider =
+    normalizeChatChannelId(params.provider) ?? normalizeChannelId(params.provider);
+  const elevatedAdapter = normalizedProvider
+    ? getChannelDock(normalizedProvider)?.elevated
     : undefined;
-  const fallbackAllowFrom = dockFallbackAllowFrom;
+  const fallbackAllowFrom = elevatedAdapter?.allowFromFallback?.({
+    cfg: params.cfg,
+    accountId: params.ctx.AccountId,
+  });
+  const resolveSenderIdentities = elevatedAdapter?.resolveSenderIdentities;
   const globalAllowed = isApprovedElevatedSender({
     provider: params.provider,
     ctx: params.ctx,
     allowFrom: globalConfig?.allowFrom,
     fallbackAllowFrom,
+    resolveSenderIdentities,
   });
   if (!globalAllowed) {
     failures.push({
@@ -183,6 +201,7 @@ export function resolveElevatedPermissions(params: {
         ctx: params.ctx,
         allowFrom: agentConfig.allowFrom,
         fallbackAllowFrom,
+        resolveSenderIdentities,
       })
     : true;
   if (!agentAllowed) {
