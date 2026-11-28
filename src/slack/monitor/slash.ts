@@ -358,7 +358,10 @@ export async function registerSlackMonitorSlashCommands(params: {
         return;
       }
 
-      const storeAllowFrom = await readChannelAllowFromStore("slack").catch(() => []);
+      // DM pairing approvals stay DM-only; channel command access comes from config alone.
+      const storeAllowFrom = isDirectMessage
+        ? await readChannelAllowFromStore("slack").catch(() => [])
+        : [];
       const effectiveAllowFrom = normalizeAllowList([...ctx.allowFrom, ...storeAllowFrom]);
       const effectiveAllowFromLower = normalizeAllowListLower(effectiveAllowFrom);
 

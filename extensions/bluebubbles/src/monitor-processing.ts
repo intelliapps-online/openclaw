@@ -325,15 +325,15 @@ export async function processMessage(
   const groupPolicy = account.config.groupPolicy ?? "allowlist";
   const configAllowFrom = (account.config.allowFrom ?? []).map((entry) => String(entry));
   const configGroupAllowFrom = (account.config.groupAllowFrom ?? []).map((entry) => String(entry));
-  const storeAllowFrom = await core.channel.pairing
-    .readAllowFromStore("bluebubbles")
-    .catch(() => []);
+  // DM pairing approvals stay DM-only; group sender and command access comes from config alone.
+  const storeAllowFrom = isGroup
+    ? []
+    : await core.channel.pairing.readAllowFromStore("bluebubbles").catch(() => []);
   const effectiveAllowFrom = [...configAllowFrom, ...storeAllowFrom]
     .map((entry) => String(entry).trim())
     .filter(Boolean);
   const effectiveGroupAllowFrom = [
     ...(configGroupAllowFrom.length > 0 ? configGroupAllowFrom : configAllowFrom),
-    ...storeAllowFrom,
   ]
     .map((entry) => String(entry).trim())
     .filter(Boolean);
@@ -1108,15 +1108,15 @@ export async function processReaction(
   const groupPolicy = account.config.groupPolicy ?? "allowlist";
   const configAllowFrom = (account.config.allowFrom ?? []).map((entry) => String(entry));
   const configGroupAllowFrom = (account.config.groupAllowFrom ?? []).map((entry) => String(entry));
-  const storeAllowFrom = await core.channel.pairing
-    .readAllowFromStore("bluebubbles")
-    .catch(() => []);
+  // DM pairing approvals stay DM-only; group sender access comes from config alone.
+  const storeAllowFrom = reaction.isGroup
+    ? []
+    : await core.channel.pairing.readAllowFromStore("bluebubbles").catch(() => []);
   const effectiveAllowFrom = [...configAllowFrom, ...storeAllowFrom]
     .map((entry) => String(entry).trim())
     .filter(Boolean);
   const effectiveGroupAllowFrom = [
     ...(configGroupAllowFrom.length > 0 ? configGroupAllowFrom : configAllowFrom),
-    ...storeAllowFrom,
   ]
     .map((entry) => String(entry).trim())
     .filter(Boolean);
