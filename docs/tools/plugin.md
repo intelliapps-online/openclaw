@@ -116,6 +116,16 @@ Bundled plugins must be enabled explicitly via `plugins.entries.<id>.enabled`
 or `openclaw plugins enable <id>`. Installed plugins are enabled by default,
 but can be disabled the same way.
 
+Workspace extensions are **disabled by default** because agents can write to
+their workspace. Enable one with `plugins.entries.<id>.enabled: true` or by
+listing its id in `plugins.allow`.
+
+OpenClaw never loads plugin code from a path a sandbox container can write to:
+sandbox workspaces (`agents.*.sandbox.workspaceRoot`), an agent workspace
+mounted with `workspaceAccess: "rw"`, and writable `docker.binds` /
+`browser.binds` host paths. Install plugins into `~/.openclaw/extensions`
+instead.
+
 Each plugin must include a `openclaw.plugin.json` file in its root. If a path
 points at a file, the plugin root is the file's directory and must contain the
 manifest.
