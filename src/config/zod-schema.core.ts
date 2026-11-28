@@ -50,7 +50,7 @@ export const ModelDefinitionSchema = z
       .optional(),
     contextWindow: z.number().positive().optional(),
     maxTokens: z.number().positive().optional(),
-    headers: z.record(z.string(), z.string()).optional(),
+    headers: z.record(z.string(), z.string().register(sensitive)).optional(),
     compat: ModelCompatSchema,
   })
   .strict();
@@ -63,7 +63,7 @@ export const ModelProviderSchema = z
       .union([z.literal("api-key"), z.literal("aws-sdk"), z.literal("oauth"), z.literal("token")])
       .optional(),
     api: ModelApiSchema.optional(),
-    headers: z.record(z.string(), z.string()).optional(),
+    headers: z.record(z.string(), z.string().register(sensitive)).optional(),
     authHeader: z.boolean().optional(),
     models: z.array(ModelDefinitionSchema),
   })
@@ -266,7 +266,7 @@ export const CliBackendSchema = z
     resumeOutput: z.union([z.literal("json"), z.literal("text"), z.literal("jsonl")]).optional(),
     input: z.union([z.literal("arg"), z.literal("stdin")]).optional(),
     maxPromptArgChars: z.number().int().positive().optional(),
-    env: z.record(z.string(), z.string()).optional(),
+    env: z.record(z.string(), z.string().register(sensitive)).optional(),
     clearEnv: z.array(z.string()).optional(),
     modelArg: z.string().optional(),
     modelAliases: z.record(z.string(), z.string()).optional(),
@@ -446,7 +446,7 @@ export const MediaUnderstandingModelSchema = z
     providerOptions: ProviderOptionsSchema,
     deepgram: DeepgramAudioSchema,
     baseUrl: z.string().optional(),
-    headers: z.record(z.string(), z.string()).optional(),
+    headers: z.record(z.string(), z.string().register(sensitive)).optional(),
     profile: z.string().optional(),
     preferredProfile: z.string().optional(),
   })
@@ -465,7 +465,7 @@ export const ToolsMediaUnderstandingSchema = z
     providerOptions: ProviderOptionsSchema,
     deepgram: DeepgramAudioSchema,
     baseUrl: z.string().optional(),
-    headers: z.record(z.string(), z.string()).optional(),
+    headers: z.record(z.string(), z.string().register(sensitive)).optional(),
     attachments: MediaUnderstandingAttachmentsSchema,
     models: z.array(MediaUnderstandingModelSchema).optional(),
   })

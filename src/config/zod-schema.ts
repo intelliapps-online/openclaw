@@ -121,9 +121,9 @@ export const OpenClawSchema = z
           })
           .strict()
           .optional(),
-        vars: z.record(z.string(), z.string()).optional(),
+        vars: z.record(z.string(), z.string().register(sensitive)).optional(),
       })
-      .catchall(z.string())
+      .catchall(z.string().register(sensitive))
       .optional(),
     wizard: z
       .object({
@@ -144,7 +144,7 @@ export const OpenClawSchema = z
             enabled: z.boolean().optional(),
             endpoint: z.string().optional(),
             protocol: z.union([z.literal("http/protobuf"), z.literal("grpc")]).optional(),
-            headers: z.record(z.string(), z.string()).optional(),
+            headers: z.record(z.string(), z.string().register(sensitive)).optional(),
             serviceName: z.string().optional(),
             traces: z.boolean().optional(),
             metrics: z.boolean().optional(),
@@ -598,7 +598,7 @@ export const OpenClawSchema = z
               .object({
                 enabled: z.boolean().optional(),
                 apiKey: z.string().optional().register(sensitive),
-                env: z.record(z.string(), z.string()).optional(),
+                env: z.record(z.string(), z.string().register(sensitive)).optional(),
                 config: z.record(z.string(), z.unknown()).optional(),
               })
               .strict(),

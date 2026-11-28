@@ -207,6 +207,11 @@ export function mapSensitivePaths(
       const nextPath = path ? `${path}.${key}` : key;
       next = mapSensitivePaths(shape[key], nextPath, next);
     }
+    // `.catchall(schema)` values (e.g. env.FOO) live under the record-style `path.*` key.
+    const catchall = currentSchema._def.catchall as z.ZodType | undefined;
+    if (catchall && !(catchall instanceof z.ZodNever) && !(catchall instanceof z.ZodUnknown)) {
+      next = mapSensitivePaths(catchall, path ? `${path}.*` : "*", next);
+    }
   } else if (currentSchema instanceof z.ZodArray) {
     const nextPath = path ? `${path}[]` : "[]";
     next = mapSensitivePaths(currentSchema.element as z.ZodType, nextPath, next);

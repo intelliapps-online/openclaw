@@ -98,7 +98,7 @@ export const SandboxDockerSchema = z
     network: z.string().optional(),
     user: z.string().optional(),
     capDrop: z.array(z.string()).optional(),
-    env: z.record(z.string(), z.string()).optional(),
+    env: z.record(z.string(), z.string().register(sensitive)).optional(),
     setupCommand: z.string().optional(),
     pidsLimit: z.number().int().positive().optional(),
     memory: z.union([z.string(), z.number()]).optional(),
@@ -470,7 +470,7 @@ export const MemorySearchSchema = z
       .object({
         baseUrl: z.string().optional(),
         apiKey: z.string().optional().register(sensitive),
-        headers: z.record(z.string(), z.string()).optional(),
+        headers: z.record(z.string(), z.string().register(sensitive)).optional(),
         batch: z
           .object({
             enabled: z.boolean().optional(),
