@@ -672,7 +672,7 @@ openclaw message send --channel telegram --target @name --message "hi"
 
   <Accordion title="Commands work partially or not at all">
 
-    - authorize your sender identity (pairing and/or numeric `allowFrom`)
+    - authorize your sender identity (pairing and/or numeric `allowFrom` for DMs; numeric `groupAllowFrom` or per-group `allowFrom` for groups, since pairing approvals do not apply in groups)
     - command authorization still applies even when group policy is `open`
     - `setMyCommands failed` usually indicates DNS/HTTPS reachability issues to `api.telegram.org`
 

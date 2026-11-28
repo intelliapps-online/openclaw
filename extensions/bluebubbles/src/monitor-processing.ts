@@ -331,10 +331,10 @@ export async function processMessage(
   const effectiveAllowFrom = [...configAllowFrom, ...storeAllowFrom]
     .map((entry) => String(entry).trim())
     .filter(Boolean);
-  const effectiveGroupAllowFrom = [
-    ...(configGroupAllowFrom.length > 0 ? configGroupAllowFrom : configAllowFrom),
-    ...storeAllowFrom,
-  ]
+  // Keep DM pairing approvals scoped to DMs; group senders must come from group allowlist config.
+  const effectiveGroupAllowFrom = (
+    configGroupAllowFrom.length > 0 ? configGroupAllowFrom : configAllowFrom
+  )
     .map((entry) => String(entry).trim())
     .filter(Boolean);
   const groupAllowEntry = formatGroupAllowlistEntry({
@@ -1114,10 +1114,10 @@ export async function processReaction(
   const effectiveAllowFrom = [...configAllowFrom, ...storeAllowFrom]
     .map((entry) => String(entry).trim())
     .filter(Boolean);
-  const effectiveGroupAllowFrom = [
-    ...(configGroupAllowFrom.length > 0 ? configGroupAllowFrom : configAllowFrom),
-    ...storeAllowFrom,
-  ]
+  // Keep DM pairing approvals scoped to DMs; group senders must come from group allowlist config.
+  const effectiveGroupAllowFrom = (
+    configGroupAllowFrom.length > 0 ? configGroupAllowFrom : configAllowFrom
+  )
     .map((entry) => String(entry).trim())
     .filter(Boolean);
 

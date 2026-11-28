@@ -383,11 +383,9 @@ export async function monitorMattermostProvider(opts: MonitorMattermostOpts = {}
       await core.channel.pairing.readAllowFromStore("mattermost").catch(() => []),
     );
     const effectiveAllowFrom = Array.from(new Set([...configAllowFrom, ...storeAllowFrom]));
+    // Keep DM pairing approvals scoped to DMs; group senders must come from group allowlist config.
     const effectiveGroupAllowFrom = Array.from(
-      new Set([
-        ...(configGroupAllowFrom.length > 0 ? configGroupAllowFrom : configAllowFrom),
-        ...storeAllowFrom,
-      ]),
+      new Set(configGroupAllowFrom.length > 0 ? configGroupAllowFrom : configAllowFrom),
     );
     const allowTextCommands = core.channel.commands.shouldHandleTextCommands({
       cfg,
@@ -892,14 +890,9 @@ export async function monitorMattermostProvider(opts: MonitorMattermostOpts = {}
       if (groupPolicy === "allowlist") {
         const configAllowFrom = normalizeAllowList(account.config.allowFrom ?? []);
         const configGroupAllowFrom = normalizeAllowList(account.config.groupAllowFrom ?? []);
-        const storeAllowFrom = normalizeAllowList(
-          await core.channel.pairing.readAllowFromStore("mattermost").catch(() => []),
-        );
+        // Keep DM pairing approvals scoped to DMs; group senders must come from group allowlist config.
         const effectiveGroupAllowFrom = Array.from(
-          new Set([
-            ...(configGroupAllowFrom.length > 0 ? configGroupAllowFrom : configAllowFrom),
-            ...storeAllowFrom,
-          ]),
+          new Set(configGroupAllowFrom.length > 0 ? configGroupAllowFrom : configAllowFrom),
         );
         // Drop when allowlist is empty (same as normal message handler)
         const allowed =
