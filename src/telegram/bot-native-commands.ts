@@ -248,18 +248,20 @@ async function resolveTelegramCommandAuth(params: {
     }
   }
 
-  const dmAllow = normalizeAllowFromWithStore({
-    allowFrom: allowFrom,
-    storeAllowFrom,
-  });
+  const commandAllow = isGroup
+    ? effectiveGroupAllow
+    : normalizeAllowFromWithStore({
+        allowFrom: allowFrom,
+        storeAllowFrom,
+      });
   const senderAllowed = isSenderAllowed({
-    allow: dmAllow,
+    allow: commandAllow,
     senderId,
     senderUsername,
   });
   const commandAuthorized = resolveCommandAuthorizedFromAuthorizers({
     useAccessGroups,
-    authorizers: [{ configured: dmAllow.hasEntries, allowed: senderAllowed }],
+    authorizers: [{ configured: commandAllow.hasEntries, allowed: senderAllowed }],
     modeWhenAccessGroupsOff: "configured",
   });
   if (requireAuth && !commandAuthorized) {
