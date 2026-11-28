@@ -253,7 +253,7 @@ Notes:
 Some channel configs support restricting which tools are available **inside a specific group/room/channel**.
 
 - `tools`: allow/deny tools for the whole group.
-- `toolsBySender`: per-sender overrides within the group (keys are sender IDs/usernames/emails/phone numbers depending on the channel). Use `"*"` as a wildcard.
+- `toolsBySender`: per-sender overrides within the group (keys are sender IDs/usernames/emails/phone numbers depending on the channel). Use `"*"` as a wildcard. Display names (Telegram first/last name, Slack display name, Discord nickname/global name, WhatsApp push name, etc.) are never matched because senders can set them freely; all-digit usernames are also ignored so they cannot collide with numeric IDs or phone numbers. Prefer stable user IDs.
 
 Resolution order (most specific wins):
 
