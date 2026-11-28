@@ -3,8 +3,14 @@ import { AutojoinRoomsMixin } from "@vector-im/matrix-bot-sdk";
 import type { RuntimeEnv } from "openclaw/plugin-sdk";
 import { getMatrixRuntime } from "../../runtime.js";
 import type { CoreConfig } from "../../types.js";
+import {
+  isMatrixRoomAlias,
+  isMatrixRoomId,
+  normalizeMatrixRoomEntry,
+  resolveMatrixRoomAliasFromDirectory,
+} from "./rooms.js";
 
-export function registerMatrixAutoJoin(params: {
+export async function registerMatrixAutoJoin(params: {
   client: MatrixClient;
   cfg: CoreConfig;
   runtime: RuntimeEnv;
@@ -18,7 +24,9 @@ export function registerMatrixAutoJoin(params: {
     runtime.log?.(message);
   };
   const autoJoin = cfg.channels?.matrix?.autoJoin ?? "always";
-  const autoJoinAllowlist = cfg.channels?.matrix?.autoJoinAllowlist ?? [];
+  const autoJoinAllowlist = (cfg.channels?.matrix?.autoJoinAllowlist ?? []).map((entry) =>
+    normalizeMatrixRoomEntry(String(entry)),
+  );
 
   if (autoJoin === "off") {
     return;
@@ -31,32 +39,36 @@ export function registerMatrixAutoJoin(params: {
     return;
   }
 
-  // For "allowlist" mode, handle invites manually
+  // Aliases are bound to room IDs through the homeserver directory here, once; invites are then
+  // matched by room ID only, never by the invited room's own canonical_alias state.
+  const allowAll = autoJoinAllowlist.includes("*");
+  const allowedRoomIds = new Set<string>();
+  const unresolved: string[] = [];
+  for (const entry of autoJoinAllowlist) {
+    if (!entry || entry === "*") {
+      continue;
+    }
+    if (isMatrixRoomId(entry)) {
+      allowedRoomIds.add(entry);
+      continue;
+    }
+    const roomId = isMatrixRoomAlias(entry)
+      ? await resolveMatrixRoomAliasFromDirectory(client, entry)
+      : null;
+    if (roomId) {
+      allowedRoomIds.add(roomId);
+    } else {
+      unresolved.push(entry);
+    }
+  }
+  if (unresolved.length > 0) {
+    runtime.log?.(
+      `matrix auto-join allowlist entries must be room IDs or resolvable aliases; ignoring: ${unresolved.join(", ")}`,
+    );
+  }
+
   client.on("room.invite", async (roomId: string, _inviteEvent: unknown) => {
-    if (autoJoin !== "allowlist") {
-      return;
-    }
-
-    // Get room alias if available
-    let alias: string | undefined;
-    let altAliases: string[] = [];
-    try {
-      const aliasState = await client
-        .getRoomStateEvent(roomId, "m.room.canonical_alias", "")
-        .catch(() => null);
-      alias = aliasState?.alias;
-      altAliases = Array.isArray(aliasState?.alt_aliases) ? aliasState.alt_aliases : [];
-    } catch {
-      // Ignore errors
-    }
-
-    const allowed =
-      autoJoinAllowlist.includes("*") ||
-      autoJoinAllowlist.includes(roomId) ||
-      (alias ? autoJoinAllowlist.includes(alias) : false) ||
-      altAliases.some((value) => autoJoinAllowlist.includes(value));
-
-    if (!allowed) {
+    if (!allowAll && !allowedRoomIds.has(roomId)) {
       logVerbose(`matrix: invite ignored (not in allowlist) room=${roomId}`);
       return;
     }

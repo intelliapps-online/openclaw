@@ -16,15 +16,12 @@ function resolveMatrixRoomConfigForGroup(params: ChannelGroupContext) {
   roomId = stripLeadingPrefixCaseInsensitive(roomId, "channel:");
   roomId = stripLeadingPrefixCaseInsensitive(roomId, "room:");
 
-  const groupChannel = params.groupChannel?.trim() ?? "";
-  const aliases = groupChannel ? [groupChannel] : [];
+  // groupChannel carries the room's self-declared canonical alias; match on room ID only.
   const cfg = params.cfg as CoreConfig;
   const matrixConfig = resolveMatrixAccountConfig({ cfg, accountId: params.accountId });
   return resolveMatrixRoomConfig({
     rooms: matrixConfig.groups ?? matrixConfig.rooms,
     roomId,
-    aliases,
-    name: groupChannel || undefined,
   }).config;
 }
 
