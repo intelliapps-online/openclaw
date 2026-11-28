@@ -97,19 +97,27 @@ function generateHtml(sessionData: SessionData): string {
     .replace("{{HIGHLIGHT_JS}}", hljsJs);
 }
 
-function parseExportArgs(commandBodyNormalized: string): { outputPath?: string } {
+// Bare file name only: no separators, no leading dot/tilde/dash, `.html` suffix.
+const EXPORT_FILE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}\.html$/i;
+
+function parseExportArgs(commandBodyNormalized: string): { fileName?: string } {
   const normalized = commandBodyNormalized.trim();
   if (normalized === "/export-session" || normalized === "/export") {
     return {};
   }
   const args = normalized.replace(/^\/(export-session|export)\s*/, "").trim();
-  // First non-flag argument is the output path
-  const outputPath = args.split(/\s+/).find((part) => !part.startsWith("-"));
-  return { outputPath };
+  // First non-flag argument is the output file name
+  const fileName = args.split(/\s+/).find((part) => part && !part.startsWith("-"));
+  return { fileName };
 }
 
 export async function buildExportSessionReply(params: HandleCommandsParams): Promise<ReplyPayload> {
   const args = parseExportArgs(params.command.commandBodyNormalized);
+  if (args.fileName !== undefined && !EXPORT_FILE_NAME_RE.test(args.fileName)) {
+    return {
+      text: "❌ Export file must be a plain file name ending in .html (for example: session.html). It is saved in the agent workspace.",
+    };
+  }
 
   // 1. Resolve session file
   const sessionEntry = params.sessionEntry;
@@ -167,32 +175,28 @@ export async function buildExportSessionReply(params: HandleCommandsParams): Pro
 
   // 6. Determine output path
   const timestamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-  const defaultFileName = `openclaw-session-${entry.sessionId.slice(0, 8)}-${timestamp}.html`;
-  const outputPath = args.outputPath
-    ? path.resolve(
-        args.outputPath.startsWith("~")
-          ? args.outputPath.replace("~", process.env.HOME ?? "")
-          : args.outputPath,
-      )
-    : path.join(params.workspaceDir, defaultFileName);
+  const defaultFileName = `openclaw-session-${entry.sessionId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 8)}-${timestamp}.html`;
+  const fileName = args.fileName ?? defaultFileName;
+  const outputPath = path.join(params.workspaceDir, fileName);
 
-  // Ensure directory exists
-  const outputDir = path.dirname(outputPath);
-  if (!fs.existsSync(outputDir)) {
-    fs.mkdirSync(outputDir, { recursive: true });
+  fs.mkdirSync(params.workspaceDir, { recursive: true });
+
+  // 7. Write file. "wx" (O_CREAT|O_EXCL) never follows or reuses an existing
+  // entry, so a pre-planted symlink or hard link cannot redirect the write.
+  try {
+    fs.writeFileSync(outputPath, html, { encoding: "utf-8", flag: "wx" });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "EEXIST") {
+      return { text: `❌ File already exists in workspace: ${fileName}` };
+    }
+    throw err;
   }
-
-  // 7. Write file
-  fs.writeFileSync(outputPath, html, "utf-8");
-
-  const relativePath = path.relative(params.workspaceDir, outputPath);
-  const displayPath = relativePath.startsWith("..") ? outputPath : relativePath;
 
   return {
     text: [
       "✅ Session exported!",
       "",
-      `📄 File: ${displayPath}`,
+      `📄 File: ${fileName}`,
       `📊 Entries: ${entries.length}`,
       `🧠 System prompt: ${systemPrompt.length.toLocaleString()} chars`,
       `🔧 Tools: ${tools.length}`,
