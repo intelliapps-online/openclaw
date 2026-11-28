@@ -1,6 +1,7 @@
 import type { SlackEventMiddlewareArgs } from "@slack/bolt";
-import { danger } from "../../../globals.js";
+import { danger, logVerbose } from "../../../globals.js";
 import { enqueueSystemEvent } from "../../../infra/system-events.js";
+import { authorizeSlackSystemEventSender } from "../auth.js";
 import { resolveSlackChannelLabel } from "../channel-config.js";
 import type { SlackMonitorContext } from "../context.js";
 import type { SlackReactionEvent } from "../types.js";
@@ -15,21 +16,22 @@ export function registerSlackReactionEvents(params: { ctx: SlackMonitorContext }
         return;
       }
 
-      const channelInfo = item.channel ? await ctx.resolveChannelName(item.channel) : {};
-      const channelType = channelInfo?.type;
-      if (
-        !ctx.isChannelAllowed({
-          channelId: item.channel,
-          channelName: channelInfo?.name,
-          channelType,
-        })
-      ) {
+      if (!item.channel) {
+        return;
+      }
+      const target = await authorizeSlackSystemEventSender({
+        ctx,
+        senderId: event.user,
+        channelId: item.channel,
+      });
+      if (!target) {
+        logVerbose(`slack: drop reaction from unauthorized sender ${event.user ?? "unknown"}`);
         return;
       }
 
       const channelLabel = resolveSlackChannelLabel({
-        channelId: item.channel,
-        channelName: channelInfo?.name,
+        channelId: target.channelId,
+        channelName: target.channelName,
       });
       const actorInfo = event.user ? await ctx.resolveUserName(event.user) : undefined;
       const actorLabel = actorInfo?.name ?? event.user;
@@ -39,12 +41,12 @@ export function registerSlackReactionEvents(params: { ctx: SlackMonitorContext }
       const baseText = `Slack reaction ${action}: :${emojiLabel}: by ${actorLabel} in ${channelLabel} msg ${item.ts}`;
       const text = authorLabel ? `${baseText} from ${authorLabel}` : baseText;
       const sessionKey = ctx.resolveSlackSystemEventSessionKey({
-        channelId: item.channel,
-        channelType,
+        channelId: target.channelId,
+        channelType: target.channelType,
       });
       enqueueSystemEvent(text, {
         sessionKey,
-        contextKey: `slack:reaction:${action}:${item.channel}:${item.ts}:${event.user}:${emojiLabel}`,
+        contextKey: `slack:reaction:${action}:${target.channelId}:${item.ts}:${event.user}:${emojiLabel}`,
       });
     } catch (err) {
       ctx.runtime.error?.(danger(`slack reaction handler failed: ${String(err)}`));

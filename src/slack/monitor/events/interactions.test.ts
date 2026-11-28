@@ -83,6 +83,13 @@ function createContext() {
   const ctx = {
     app,
     runtime: { log: runtimeLog },
+    dmEnabled: true,
+    dmPolicy: "open",
+    allowFrom: [],
+    defaultRequireMention: true,
+    isChannelAllowed: vi.fn().mockReturnValue(true),
+    resolveChannelName: vi.fn().mockResolvedValue({}),
+    resolveUserName: vi.fn().mockResolvedValue({}),
     resolveSlackSystemEventSessionKey: resolveSessionKey,
   };
   return {
@@ -168,7 +175,7 @@ describe("registerSlackInteractionEvents", () => {
     });
     expect(resolveSessionKey).toHaveBeenCalledWith({
       channelId: "C1",
-      channelType: undefined,
+      channelType: "channel",
     });
     expect(app.client.chat.update).toHaveBeenCalledTimes(1);
   });
@@ -338,7 +345,7 @@ describe("registerSlackInteractionEvents", () => {
     expect(ack).toHaveBeenCalled();
     expect(resolveSessionKey).toHaveBeenCalledWith({
       channelId: "C222",
-      channelType: undefined,
+      channelType: "channel",
     });
     expect(enqueueSystemEventMock).toHaveBeenCalledTimes(1);
     const [eventText] = enqueueSystemEventMock.mock.calls[0] as [string];

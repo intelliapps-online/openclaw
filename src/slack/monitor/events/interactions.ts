@@ -1,7 +1,9 @@
 import type { SlackActionMiddlewareArgs } from "@slack/bolt";
 import type { Block, KnownBlock } from "@slack/web-api";
+import { logVerbose } from "../../../globals.js";
 import { enqueueSystemEvent } from "../../../infra/system-events.js";
 import { parseSlackModalPrivateMetadata } from "../../modal-metadata.js";
+import { authorizeSlackSystemEventSender } from "../auth.js";
 import type { SlackMonitorContext } from "../context.js";
 
 // Prefix for OpenClaw-generated action IDs to scope our handler
@@ -326,22 +328,35 @@ function summarizeViewState(values: unknown): ModalInputSummary[] {
   return entries;
 }
 
-function resolveModalSessionRouting(params: {
+async function authorizeModalSessionRouting(params: {
   ctx: SlackMonitorContext;
   privateMetadata: unknown;
-}): { sessionKey: string; channelId?: string; channelType?: string } {
+  userId?: string;
+}): Promise<{ sessionKey: string; channelId?: string; channelType?: string } | null> {
   const metadata = parseSlackModalPrivateMetadata(params.privateMetadata);
+  // private_metadata is written by the app when it opens the view, so the channel it
+  // names decides which policy the submitting user is checked against; without a
+  // channel the submitter must be authorized as a direct-message sender.
+  const target = await authorizeSlackSystemEventSender({
+    ctx: params.ctx,
+    senderId: params.userId,
+    channelId: metadata.channelId,
+    channelType: metadata.channelType,
+  });
+  if (!target) {
+    return null;
+  }
   if (metadata.sessionKey) {
     return { sessionKey: metadata.sessionKey };
   }
-  if (metadata.channelId) {
+  if (target.channelId) {
     return {
       sessionKey: params.ctx.resolveSlackSystemEventSessionKey({
-        channelId: metadata.channelId,
-        channelType: metadata.channelType,
+        channelId: target.channelId,
+        channelType: target.channelType,
       }),
-      channelId: metadata.channelId,
-      channelType: metadata.channelType,
+      channelId: target.channelId,
+      channelType: target.channelType,
     };
   }
   return {
@@ -422,7 +437,16 @@ export function registerSlackInteractionEvents(params: { ctx: SlackMonitorContex
           : "unknown";
       const blockId = typedActionWithText.block_id;
       const userId = typedBody.user?.id ?? "unknown";
-      const channelId = typedBody.channel?.id ?? typedBody.container?.channel_id;
+      const target = await authorizeSlackSystemEventSender({
+        ctx,
+        senderId: typedBody.user?.id,
+        channelId: typedBody.channel?.id ?? typedBody.container?.channel_id,
+      });
+      if (!target) {
+        logVerbose(`slack:interaction drop action=${actionId} from unauthorized user=${userId}`);
+        return;
+      }
+      const channelId = target.channelId;
       const messageTs = typedBody.message?.ts ?? typedBody.container?.message_ts;
       const threadTs = typedBody.container?.thread_ts;
       const actionSummary = summarizeAction(typedAction);
@@ -446,10 +470,9 @@ export function registerSlackInteractionEvents(params: { ctx: SlackMonitorContex
       );
 
       // Send a system event to notify the agent about the button click
-      // Pass undefined (not "unknown") to allow proper main session fallback
       const sessionKey = ctx.resolveSlackSystemEventSessionKey({
-        channelId: channelId,
-        channelType: undefined,
+        channelId,
+        channelType: target.channelType,
       });
 
       // Build context key - only include defined values to avoid "unknown" noise
@@ -562,11 +585,18 @@ export function registerSlackInteractionEvents(params: { ctx: SlackMonitorContex
       const callbackId = typedBody.view?.callback_id ?? "unknown";
       const userId = typedBody.user?.id ?? "unknown";
       const viewId = typedBody.view?.id;
-      const inputs = summarizeViewState(typedBody.view?.state?.values);
-      const sessionRouting = resolveModalSessionRouting({
+      const sessionRouting = await authorizeModalSessionRouting({
         ctx,
         privateMetadata: typedBody.view?.private_metadata,
+        userId: typedBody.user?.id,
       });
+      if (!sessionRouting) {
+        logVerbose(
+          `slack:interaction drop view_submission callback=${callbackId} from unauthorized user=${userId}`,
+        );
+        return;
+      }
+      const inputs = summarizeViewState(typedBody.view?.state?.values);
       const eventPayload = {
         interactionType: "view_submission",
         actionId: `view:${callbackId}`,
@@ -636,11 +666,18 @@ export function registerSlackInteractionEvents(params: { ctx: SlackMonitorContex
       const callbackId = typedBody.view?.callback_id ?? "unknown";
       const userId = typedBody.user?.id ?? "unknown";
       const viewId = typedBody.view?.id;
-      const inputs = summarizeViewState(typedBody.view?.state?.values);
-      const sessionRouting = resolveModalSessionRouting({
+      const sessionRouting = await authorizeModalSessionRouting({
         ctx,
         privateMetadata: typedBody.view?.private_metadata,
+        userId: typedBody.user?.id,
       });
+      if (!sessionRouting) {
+        logVerbose(
+          `slack:interaction drop view_closed callback=${callbackId} from unauthorized user=${userId}`,
+        );
+        return;
+      }
+      const inputs = summarizeViewState(typedBody.view?.state?.values);
       const eventPayload = {
         interactionType: "view_closed",
         actionId: `view:${callbackId}`,
