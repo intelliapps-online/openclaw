@@ -331,9 +331,9 @@ export async function processMessage(
   const effectiveAllowFrom = [...configAllowFrom, ...storeAllowFrom]
     .map((entry) => String(entry).trim())
     .filter(Boolean);
+  // DM pairing approvals only authorize DMs; group access must come from explicit config.
   const effectiveGroupAllowFrom = [
     ...(configGroupAllowFrom.length > 0 ? configGroupAllowFrom : configAllowFrom),
-    ...storeAllowFrom,
   ]
     .map((entry) => String(entry).trim())
     .filter(Boolean);
@@ -1114,9 +1114,9 @@ export async function processReaction(
   const effectiveAllowFrom = [...configAllowFrom, ...storeAllowFrom]
     .map((entry) => String(entry).trim())
     .filter(Boolean);
+  // DM pairing approvals only authorize DMs; group access must come from explicit config.
   const effectiveGroupAllowFrom = [
     ...(configGroupAllowFrom.length > 0 ? configGroupAllowFrom : configAllowFrom),
-    ...storeAllowFrom,
   ]
     .map((entry) => String(entry).trim())
     .filter(Boolean);
