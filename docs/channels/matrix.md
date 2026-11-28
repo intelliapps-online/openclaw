@@ -218,7 +218,8 @@ Notes:
 - Per-room `users` allowlists can further restrict senders inside a specific room (use full Matrix user IDs).
 - The configure wizard prompts for room allowlists (room IDs, aliases, or names) and resolves names only on an exact, unique match.
 - On startup, OpenClaw resolves room/user names in allowlists to IDs and logs the mapping; unresolved entries are ignored for allowlist matching.
-- Invites are auto-joined by default; control with `channels.matrix.autoJoin` and `channels.matrix.autoJoinAllowlist`.
+- Room aliases (`#alias:server`) are resolved to room IDs through the homeserver room directory on startup, and rooms are matched by room ID only. A room's own `m.room.canonical_alias` state is never used for allowlist matching. Restart the gateway after re-pointing an alias.
+- Invites are auto-joined by default; control with `channels.matrix.autoJoin` and `channels.matrix.autoJoinAllowlist` (aliases there are resolved the same way).
 - To allow **no rooms**, set `channels.matrix.groupPolicy: "disabled"` (or keep an empty allowlist).
 - Legacy key: `channels.matrix.rooms` (same shape as `groups`).
 

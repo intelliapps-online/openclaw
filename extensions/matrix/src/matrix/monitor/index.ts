@@ -17,6 +17,12 @@ import { createDirectRoomTracker } from "./direct.js";
 import { registerMatrixMonitorEvents } from "./events.js";
 import { createMatrixRoomMessageHandler } from "./handler.js";
 import { createMatrixRoomInfoResolver } from "./room-info.js";
+import {
+  isMatrixRoomAlias,
+  isMatrixRoomId,
+  normalizeMatrixRoomEntry,
+  resolveMatrixRoomAliasFromDirectory,
+} from "./rooms.js";
 
 export type MonitorMatrixOpts = {
   runtime?: RuntimeEnv;
@@ -63,11 +69,6 @@ export async function monitorMatrixProvider(opts: MonitorMatrixOpts = {}): Promi
     raw
       .replace(/^matrix:/i, "")
       .replace(/^user:/i, "")
-      .trim();
-  const normalizeRoomEntry = (raw: string) =>
-    raw
-      .replace(/^matrix:/i, "")
-      .replace(/^(room|channel):/i, "")
       .trim();
   const isMatrixUserId = (value: string) => value.startsWith("@") && value.includes(":");
   const resolveUserAllowlist = async (
@@ -134,6 +135,23 @@ export async function monitorMatrixProvider(opts: MonitorMatrixOpts = {}): Promi
   allowFrom = await resolveUserAllowlist("matrix dm allowlist", allowFrom);
   groupAllowFrom = await resolveUserAllowlist("matrix group allowlist", groupAllowFrom);
 
+  const auth = await resolveMatrixAuth({ cfg, accountId: opts.accountId });
+  const resolvedInitialSyncLimit =
+    typeof opts.initialSyncLimit === "number"
+      ? Math.max(0, Math.floor(opts.initialSyncLimit))
+      : auth.initialSyncLimit;
+  const authWithLimit =
+    resolvedInitialSyncLimit === auth.initialSyncLimit
+      ? auth
+      : { ...auth, initialSyncLimit: resolvedInitialSyncLimit };
+  const client = await resolveSharedMatrixClient({
+    cfg,
+    auth: authWithLimit,
+    startClient: false,
+    accountId: opts.accountId,
+  });
+  setActiveMatrixClient(client, opts.accountId);
+
   if (roomsConfig && Object.keys(roomsConfig).length > 0) {
     const mapping: string[] = [];
     const unresolved: string[] = [];
@@ -151,13 +169,27 @@ export async function monitorMatrixProvider(opts: MonitorMatrixOpts = {}): Promi
       if (!trimmed) {
         continue;
       }
-      const cleaned = normalizeRoomEntry(trimmed);
-      if ((cleaned.startsWith("!") || cleaned.startsWith("#")) && cleaned.includes(":")) {
+      const cleaned = normalizeMatrixRoomEntry(trimmed);
+      if (isMatrixRoomId(cleaned)) {
         if (!nextRooms[cleaned]) {
           nextRooms[cleaned] = roomConfig;
         }
         if (cleaned !== entry) {
           mapping.push(`${entry}→${cleaned}`);
+        }
+        continue;
+      }
+      // Aliases are bound to room IDs through the homeserver directory; the room's own
+      // canonical_alias state is never trusted for allowlist matching.
+      if (isMatrixRoomAlias(cleaned)) {
+        const roomId = await resolveMatrixRoomAliasFromDirectory(client, cleaned);
+        if (roomId) {
+          if (!nextRooms[roomId]) {
+            nextRooms[roomId] = roomConfig;
+          }
+          mapping.push(`${entry}→${roomId}`);
+        } else {
+          unresolved.push(entry);
         }
         continue;
       }
@@ -224,23 +256,6 @@ export async function monitorMatrixProvider(opts: MonitorMatrixOpts = {}): Promi
     },
   };
 
-  const auth = await resolveMatrixAuth({ cfg, accountId: opts.accountId });
-  const resolvedInitialSyncLimit =
-    typeof opts.initialSyncLimit === "number"
-      ? Math.max(0, Math.floor(opts.initialSyncLimit))
-      : auth.initialSyncLimit;
-  const authWithLimit =
-    resolvedInitialSyncLimit === auth.initialSyncLimit
-      ? auth
-      : { ...auth, initialSyncLimit: resolvedInitialSyncLimit };
-  const client = await resolveSharedMatrixClient({
-    cfg,
-    auth: authWithLimit,
-    startClient: false,
-    accountId: opts.accountId,
-  });
-  setActiveMatrixClient(client, opts.accountId);
-
   const mentionRegexes = core.channel.mentions.buildMentionRegexes(cfg);
   const defaultGroupPolicy = cfg.channels?.defaults?.groupPolicy;
   const groupPolicyRaw = accountConfig.groupPolicy ?? defaultGroupPolicy ?? "allowlist";
@@ -257,7 +272,7 @@ export async function monitorMatrixProvider(opts: MonitorMatrixOpts = {}): Promi
   const startupMs = Date.now();
   const startupGraceMs = 0;
   const directTracker = createDirectRoomTracker(client, { log: logVerboseMessage });
-  registerMatrixAutoJoin({ client, cfg, runtime });
+  await registerMatrixAutoJoin({ client, cfg, runtime });
   const warnedEncryptedRooms = new Set<string>();
   const warnedCryptoMissingRooms = new Set<string>();
 

@@ -64,9 +64,7 @@ export type MatrixMonitorHandlerParams = {
       selfUserId: string;
     }) => Promise<boolean>;
   };
-  getRoomInfo: (
-    roomId: string,
-  ) => Promise<{ name?: string; canonicalAlias?: string; altAliases: string[] }>;
+  getRoomInfo: (roomId: string) => Promise<{ name?: string; canonicalAlias?: string }>;
   getMemberDisplayName: (roomId: string, userId: string) => Promise<string>;
   accountId?: string | null;
 };
@@ -142,7 +140,6 @@ export function createMatrixRoomMessageHandler(params: MatrixMonitorHandlerParam
 
       const roomInfo = await getRoomInfo(roomId);
       const roomName = roomInfo.name;
-      const roomAliases = [roomInfo.canonicalAlias ?? "", ...roomInfo.altAliases].filter(Boolean);
 
       let content = event.content as unknown as RoomMessageEventContent;
       if (isPollEvent) {
@@ -191,8 +188,6 @@ export function createMatrixRoomMessageHandler(params: MatrixMonitorHandlerParam
         ? resolveMatrixRoomConfig({
             rooms: roomsConfig,
             roomId,
-            aliases: roomAliases,
-            name: roomName,
           })
         : undefined;
       const roomConfig = roomConfigInfo?.config;
