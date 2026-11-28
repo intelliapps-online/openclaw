@@ -1,7 +1,8 @@
 import type { SlackEventMiddlewareArgs } from "@slack/bolt";
-import { danger } from "../../../globals.js";
+import { danger, logVerbose } from "../../../globals.js";
 import { enqueueSystemEvent } from "../../../infra/system-events.js";
 import type { SlackAppMentionEvent, SlackMessageEvent } from "../../types.js";
+import { authorizeSlackSystemEventSender } from "../auth.js";
 import { resolveSlackChannelLabel } from "../channel-config.js";
 import type { SlackMonitorContext } from "../context.js";
 import type { SlackMessageHandler } from "../message-handler.js";
@@ -17,29 +18,29 @@ export function registerSlackMessageEvents(params: {
 }) {
   const { ctx, handleSlackMessage } = params;
 
-  const resolveSlackChannelSystemEventTarget = async (channelId: string | undefined) => {
-    const channelInfo = channelId ? await ctx.resolveChannelName(channelId) : {};
-    const channelType = channelInfo?.type;
-    if (
-      !ctx.isChannelAllowed({
-        channelId,
-        channelName: channelInfo?.name,
-        channelType,
-      })
-    ) {
+  const resolveSlackChannelSystemEventTarget = async (
+    channelId: string | undefined,
+    senderId: string | undefined,
+  ) => {
+    if (!channelId) {
+      return null;
+    }
+    const target = await authorizeSlackSystemEventSender({ ctx, senderId, channelId });
+    if (!target) {
+      logVerbose(`slack: drop message event from unauthorized sender ${senderId ?? "unknown"}`);
       return null;
     }
 
     const label = resolveSlackChannelLabel({
-      channelId,
-      channelName: channelInfo?.name,
+      channelId: target.channelId,
+      channelName: target.channelName,
     });
     const sessionKey = ctx.resolveSlackSystemEventSessionKey({
-      channelId,
-      channelType,
+      channelId: target.channelId,
+      channelType: target.channelType,
     });
 
-    return { channelInfo, channelType, label, sessionKey };
+    return { label, sessionKey };
   };
 
   ctx.app.event("message", async ({ event, body }: SlackEventMiddlewareArgs<"message">) => {
@@ -52,7 +53,10 @@ export function registerSlackMessageEvents(params: {
       if (message.subtype === "message_changed") {
         const changed = event as SlackMessageChangedEvent;
         const channelId = changed.channel;
-        const target = await resolveSlackChannelSystemEventTarget(channelId);
+        const target = await resolveSlackChannelSystemEventTarget(
+          channelId,
+          changed.message?.user ?? changed.previous_message?.user,
+        );
         if (!target) {
           return;
         }
@@ -66,7 +70,10 @@ export function registerSlackMessageEvents(params: {
       if (message.subtype === "message_deleted") {
         const deleted = event as SlackMessageDeletedEvent;
         const channelId = deleted.channel;
-        const target = await resolveSlackChannelSystemEventTarget(channelId);
+        const target = await resolveSlackChannelSystemEventTarget(
+          channelId,
+          deleted.previous_message?.user,
+        );
         if (!target) {
           return;
         }
@@ -79,7 +86,10 @@ export function registerSlackMessageEvents(params: {
       if (message.subtype === "thread_broadcast") {
         const thread = event as SlackThreadBroadcastEvent;
         const channelId = thread.channel;
-        const target = await resolveSlackChannelSystemEventTarget(channelId);
+        const target = await resolveSlackChannelSystemEventTarget(
+          channelId,
+          thread.user ?? thread.message?.user,
+        );
         if (!target) {
           return;
         }
