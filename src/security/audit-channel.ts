@@ -356,7 +356,6 @@ export async function collectChannelSecurityFindings(params: {
       }
 
       const storeAllowFrom = await readChannelAllowFromStore("telegram").catch(() => []);
-      const storeHasWildcard = storeAllowFrom.some((v) => String(v).trim() === "*");
       const invalidTelegramAllowFromEntries = new Set<string>();
       for (const entry of storeAllowFrom) {
         const normalized = normalizeTelegramAllowFromEntry(entry);
@@ -434,8 +433,8 @@ export async function collectChannelSecurityFindings(params: {
         }),
       );
 
-      const hasAnySenderAllowlist =
-        storeAllowFrom.length > 0 || groupAllowFrom.length > 0 || anyGroupOverride;
+      // Pairing-store approvals are DM-only and do not authorize group senders.
+      const hasAnySenderAllowlist = groupAllowFrom.length > 0 || anyGroupOverride;
 
       if (invalidTelegramAllowFromEntries.size > 0) {
         const examples = Array.from(invalidTelegramAllowFromEntries).slice(0, 5);
@@ -455,7 +454,7 @@ export async function collectChannelSecurityFindings(params: {
         });
       }
 
-      if (storeHasWildcard || groupAllowFromHasWildcard) {
+      if (groupAllowFromHasWildcard) {
         findings.push({
           checkId: "channels.telegram.groups.allowFrom.wildcard",
           severity: "critical",
@@ -463,7 +462,7 @@ export async function collectChannelSecurityFindings(params: {
           detail:
             'Telegram group sender allowlist contains "*", which allows any group member to run /… commands and control directives.',
           remediation:
-            'Remove "*" from channels.telegram.groupAllowFrom and pairing store; prefer explicit numeric Telegram user IDs.',
+            'Remove "*" from channels.telegram.groupAllowFrom; prefer explicit numeric Telegram user IDs.',
         });
         continue;
       }
@@ -484,8 +483,7 @@ export async function collectChannelSecurityFindings(params: {
           detail:
             `Telegram group access is enabled but no sender allowlist is configured; this allows any group member to invoke /… commands` +
             (skillsEnabled ? " (including skill commands)." : "."),
-          remediation:
-            "Approve yourself via pairing (recommended), or set channels.telegram.groupAllowFrom (or per-group groups.<id>.allowFrom).",
+          remediation: "Set channels.telegram.groupAllowFrom (or per-group groups.<id>.allowFrom).",
         });
       }
     }
