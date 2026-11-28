@@ -73,6 +73,15 @@ final class NodeAppModel {
     var lastShareEventText: String = "No share events yet."
     var openChatRequestID: Int = 0
 
+    struct AgentDeepLinkPrompt: Identifiable, Equatable {
+        let id: UUID
+        let link: AgentDeepLink
+        let urlPreview: String
+    }
+
+    private(set) var pendingAgentDeepLinkPrompt: AgentDeepLinkPrompt?
+    @ObservationIgnored private var lastAgentDeepLinkPromptAt: Date = .distantPast
+
     // Primary "node" connection: used for device capabilities and node.invoke requests.
     private let nodeGateway = GatewayNodeSession()
     // Secondary "operator" connection: used for chat/talk/config/voicewake requests.
@@ -669,6 +678,62 @@ final class NodeAppModel {
             return
         }
 
+        // Any web page, app, QR code, or canvas page can open openclaw:// links, so a link never
+        // runs without explicit confirmation, and never picks the session or an outbound route.
+        // While a prompt is visible, further links are dropped so the prompt cannot be swapped.
+        guard self.pendingAgentDeepLinkPrompt == nil else {
+            self.deepLinkLogger.info("agent deep link ignored: confirmation already pending")
+            return
+        }
+        if Date().timeIntervalSince(self.lastAgentDeepLinkPromptAt) < 1.0 {
+            self.deepLinkLogger.info("agent deep link ignored: prompt throttled")
+            return
+        }
+        self.lastAgentDeepLinkPromptAt = Date()
+
+        let urlText = originalURL.absoluteString
+        let urlPreview = urlText.count > 500 ? "\(urlText.prefix(500))…" : urlText
+        let sanitized = AgentDeepLink(
+            message: message,
+            sessionKey: self.mainSessionKey,
+            thinking: link.thinking,
+            deliver: false,
+            to: nil,
+            channel: nil,
+            timeoutSeconds: link.timeoutSeconds,
+            key: nil)
+        self.pendingAgentDeepLinkPrompt = AgentDeepLinkPrompt(
+            id: UUID(),
+            link: sanitized,
+            urlPreview: urlPreview)
+        self.recordShareEvent("Waiting for confirmation (\(message.count) chars).")
+    }
+
+    func acceptPendingAgentDeepLink(promptID: UUID) {
+        guard let prompt = self.pendingAgentDeepLinkPrompt, prompt.id == promptID else { return }
+        self.pendingAgentDeepLinkPrompt = nil
+        let confirmed = prompt.link
+        Task { @MainActor in
+            await self.forwardConfirmedAgentDeepLink(confirmed)
+        }
+    }
+
+    func declinePendingAgentDeepLink(promptID: UUID) {
+        guard let prompt = self.pendingAgentDeepLinkPrompt, prompt.id == promptID else { return }
+        self.pendingAgentDeepLinkPrompt = nil
+        self.recordShareEvent("Declined agent deep link.")
+        self.deepLinkLogger.info("agent deep link declined by user")
+    }
+
+    private func forwardConfirmedAgentDeepLink(_ link: AgentDeepLink) async {
+        let message = link.message
+        guard await self.isGatewayConnected() else {
+            self.screen.errorText = "Gateway not connected (cannot forward deep link)."
+            self.recordShareEvent("Failed: gateway not connected.")
+            self.deepLinkLogger.error("agent deep link rejected: gateway not connected")
+            return
+        }
+
         do {
             try await self.sendAgentRequest(link: link)
             self.screen.errorText = nil
@@ -689,8 +754,8 @@ final class NodeAppModel {
             ])
         }
 
-        // iOS gateway forwards to the gateway; no local auth prompts here.
-        // (Key-based unattended auth is handled on macOS for openclaw:// links.)
+        // Callers must not pass unconfirmed openclaw:// link fields here; the gateway refuses
+        // node agent requests that carry deliver/to/channel.
         let data = try JSONEncoder().encode(link)
         guard let json = String(bytes: data, encoding: .utf8) else {
             throw NSError(domain: "NodeAppModel", code: 2, userInfo: [

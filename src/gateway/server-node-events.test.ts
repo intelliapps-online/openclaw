@@ -302,17 +302,15 @@ describe("agent request events", () => {
     loadSessionEntryMock.mockImplementation((sessionKey: string) => buildSessionLookup(sessionKey));
   });
 
-  it("disables delivery when route is unresolved instead of falling back globally", async () => {
-    const warn = vi.fn();
+  it("runs a delivery-free request without outbound routing", async () => {
     const ctx = buildCtx();
-    ctx.logGateway = { warn };
 
-    await handleNodeEvent(ctx, "node-route-miss", {
+    await handleNodeEvent(ctx, "node-plain", {
       event: "agent.request",
       payloadJSON: JSON.stringify({
         message: "summarize this",
         sessionKey: "agent:main:main",
-        deliver: true,
+        deliver: false,
       }),
     });
 
@@ -322,17 +320,22 @@ describe("agent request events", () => {
       message: "summarize this",
       sessionKey: "agent:main:main",
       deliver: false,
-      channel: undefined,
-      to: undefined,
     });
-    expect(warn).toHaveBeenCalledWith(
-      expect.stringContaining("agent delivery disabled node=node-route-miss"),
-    );
+    expect(opts?.to).toBeUndefined();
+    expect(opts?.channel).toBeUndefined();
   });
 
-  it("reuses the current session route when delivery target is omitted", async () => {
+  it.each([
+    { deliver: true },
+    { deliver: "false" },
+    { to: "123" },
+    { channel: "telegram" },
+    { receipt: true },
+  ])("refuses requests that ask for outbound delivery (%o)", async (routing) => {
+    const warn = vi.fn();
     const ctx = buildCtx();
-    loadSessionEntryMock.mockReturnValueOnce({
+    ctx.logGateway = { warn };
+    loadSessionEntryMock.mockReturnValue({
       ...buildSessionLookup("agent:main:main", {
         sessionId: "sid-current",
         lastChannel: "telegram",
@@ -341,23 +344,19 @@ describe("agent request events", () => {
       canonicalKey: "agent:main:main",
     });
 
-    await handleNodeEvent(ctx, "node-route-hit", {
+    await handleNodeEvent(ctx, "node-route", {
       event: "agent.request",
       payloadJSON: JSON.stringify({
         message: "route on session",
         sessionKey: "agent:main:main",
-        deliver: true,
+        ...routing,
       }),
     });
 
-    expect(agentCommandMock).toHaveBeenCalledTimes(1);
-    const [opts] = agentCommandMock.mock.calls[0] ?? [];
-    expect(opts).toMatchObject({
-      message: "route on session",
-      sessionKey: "agent:main:main",
-      deliver: true,
-      channel: "telegram",
-      to: "123",
-    });
+    expect(agentCommandMock).not.toHaveBeenCalled();
+    expect(updateSessionStoreMock).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("agent request refused node=node-route"),
+    );
   });
 });

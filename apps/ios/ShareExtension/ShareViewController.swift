@@ -223,34 +223,24 @@ final class ShareViewController: UIViewController {
                 })
         }
 
+        // The gateway refuses node agent requests that carry deliver/to/channel/receipt, so the
+        // reply stays in the session instead of being pushed to an outbound channel.
         struct AgentRequestPayload: Codable {
             var message: String
             var sessionKey: String?
             var thinking: String
             var deliver: Bool
             var attachments: [ShareAttachment]?
-            var receipt: Bool
-            var receiptText: String?
-            var to: String?
-            var channel: String?
             var timeoutSeconds: Int?
             var key: String?
         }
-
-        let deliveryChannel = config.deliveryChannel?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let deliveryTo = config.deliveryTo?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let canDeliverToRoute = (deliveryChannel?.isEmpty == false) && (deliveryTo?.isEmpty == false)
 
         let params = AgentRequestPayload(
             message: message,
             sessionKey: config.sessionKey,
             thinking: "low",
-            deliver: canDeliverToRoute,
+            deliver: false,
             attachments: attachments.isEmpty ? nil : attachments,
-            receipt: canDeliverToRoute,
-            receiptText: canDeliverToRoute ? "Just received your iOS share + request, working on it." : nil,
-            to: canDeliverToRoute ? deliveryTo : nil,
-            channel: canDeliverToRoute ? deliveryChannel : nil,
             timeoutSeconds: nil,
             key: UUID().uuidString)
         let data = try JSONEncoder().encode(params)

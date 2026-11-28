@@ -88,6 +88,13 @@ struct RootCanvas: View {
             }
         }
         .gatewayTrustPromptAlert()
+        .agentDeepLinkPromptAlert()
+        .onChange(of: self.appModel.pendingAgentDeepLinkPrompt) { _, newValue in
+            // The confirmation alert is attached to this view and cannot show above a sheet.
+            if newValue != nil {
+                self.presentedSheet = nil
+            }
+        }
         .sheet(item: self.$presentedSheet) { sheet in
             switch sheet {
             case .settings:
