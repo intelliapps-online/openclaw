@@ -2,6 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createJiti } from "jiti";
+import {
+  isPathInSandboxWritableRoot,
+  resolveSandboxWritableHostRoots,
+} from "../agents/sandbox/host-writable-roots.js";
 import type { OpenClawConfig } from "../config/config.js";
 import type { GatewayRequestHandler } from "../gateway/server-methods/types.js";
 import { createSubsystemLogger } from "../logging/subsystem.js";
@@ -33,6 +37,8 @@ export type PluginLoadResult = PluginRegistry;
 export type PluginLoadOptions = {
   config?: OpenClawConfig;
   workspaceDir?: string;
+  /** Agent the load is for; its sandbox mounts are treated as untrusted plugin locations. */
+  agentId?: string;
   logger?: PluginLogger;
   coreGatewayHandlers?: Record<string, GatewayRequestHandler>;
   cache?: boolean;
@@ -87,9 +93,10 @@ const resolvePluginSdkAccountIdAlias = (): string | null => {
 function buildCacheKey(params: {
   workspaceDir?: string;
   plugins: NormalizedPluginsConfig;
+  sandboxWritableRoots: string[];
 }): string {
   const workspaceKey = params.workspaceDir ? resolveUserPath(params.workspaceDir) : "";
-  return `${workspaceKey}::${JSON.stringify(params.plugins)}`;
+  return `${workspaceKey}::${JSON.stringify(params.plugins)}::${JSON.stringify(params.sandboxWritableRoots.toSorted())}`;
 }
 
 function validatePluginConfig(params: {
@@ -184,9 +191,13 @@ export function loadOpenClawPlugins(options: PluginLoadOptions = {}): PluginRegi
   const logger = options.logger ?? defaultLogger();
   const validateOnly = options.mode === "validate";
   const normalized = normalizePluginsConfig(cfg.plugins);
+  const sandboxWritableRoots = resolveSandboxWritableHostRoots(cfg, {
+    agentIds: [options.agentId],
+  });
   const cacheKey = buildCacheKey({
     workspaceDir: options.workspaceDir,
     plugins: normalized,
+    sandboxWritableRoots,
   });
   const cacheEnabled = options.cache !== false;
   if (cacheEnabled) {
@@ -211,11 +222,25 @@ export function loadOpenClawPlugins(options: PluginLoadOptions = {}): PluginRegi
     workspaceDir: options.workspaceDir,
     extraPaths: normalized.loadPaths,
   });
+  const candidates = discovery.candidates.filter((candidate) => {
+    if (
+      !isPathInSandboxWritableRoot(candidate.rootDir, sandboxWritableRoots) &&
+      !isPathInSandboxWritableRoot(candidate.source, sandboxWritableRoots)
+    ) {
+      return true;
+    }
+    registry.diagnostics.push({
+      level: "warn",
+      source: candidate.source,
+      message: "ignored plugin in a directory sandboxed agents can write to",
+    });
+    return false;
+  });
   const manifestRegistry = loadPluginManifestRegistry({
     config: cfg,
     workspaceDir: options.workspaceDir,
     cache: options.cache,
-    candidates: discovery.candidates,
+    candidates,
     diagnostics: discovery.diagnostics,
   });
   pushDiagnostics(registry.diagnostics, manifestRegistry.diagnostics);
@@ -254,7 +279,7 @@ export function loadOpenClawPlugins(options: PluginLoadOptions = {}): PluginRegi
   let selectedMemoryPluginId: string | null = null;
   let memorySlotMatched = false;
 
-  for (const candidate of discovery.candidates) {
+  for (const candidate of candidates) {
     const manifestRecord = manifestByRoot.get(candidate.rootDir);
     if (!manifestRecord) {
       continue;

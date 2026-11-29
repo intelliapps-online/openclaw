@@ -1,5 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
+import {
+  isPathInSandboxWritableRoot,
+  resolveSandboxWritableHostRoots,
+} from "../agents/sandbox/host-writable-roots.js";
 import { MANIFEST_KEY } from "../compat/legacy-names.js";
 import type { OpenClawConfig } from "../config/config.js";
 import { CONFIG_DIR, resolveUserPath } from "../utils.js";
@@ -243,18 +247,33 @@ function loadHookEntries(
     source: "openclaw-workspace",
   });
 
+  // Drop sandbox-writable hooks before merging so they cannot shadow a trusted hook by name.
+  const sandboxWritableRoots = resolveSandboxWritableHostRoots(opts?.config);
+  const isTrusted = (hook: Hook) => {
+    if (
+      !isPathInSandboxWritableRoot(hook.baseDir, sandboxWritableRoots) &&
+      !isPathInSandboxWritableRoot(hook.handlerPath, sandboxWritableRoots)
+    ) {
+      return true;
+    }
+    console.warn(
+      `[hooks] Ignoring hook "${hook.name}" in ${hook.baseDir}: sandboxed agents can write to this directory`,
+    );
+    return false;
+  };
+
   const merged = new Map<string, Hook>();
   // Precedence: extra < bundled < managed < workspace (workspace wins)
-  for (const hook of extraHooks) {
+  for (const hook of extraHooks.filter(isTrusted)) {
     merged.set(hook.name, hook);
   }
-  for (const hook of bundledHooks) {
+  for (const hook of bundledHooks.filter(isTrusted)) {
     merged.set(hook.name, hook);
   }
-  for (const hook of managedHooks) {
+  for (const hook of managedHooks.filter(isTrusted)) {
     merged.set(hook.name, hook);
   }
-  for (const hook of workspaceHooks) {
+  for (const hook of workspaceHooks.filter(isTrusted)) {
     merged.set(hook.name, hook);
   }
 

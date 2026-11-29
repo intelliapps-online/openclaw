@@ -123,6 +123,11 @@ manifest.
 If multiple plugins resolve to the same id, the first match in the order above
 wins and lower-precedence copies are ignored.
 
+Plugins located in a directory that a sandbox container can write to (the
+sandbox `workspaceRoot`, an agent workspace with `workspaceAccess: "rw"`, or a
+writable `docker.binds` / `browser.binds` source) are never loaded. See
+[Sandboxing](/gateway/sandboxing).
+
 ### Package packs
 
 A plugin directory may include a `package.json` with `openclaw.extensions`:

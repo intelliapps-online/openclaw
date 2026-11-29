@@ -86,6 +86,8 @@ Hooks are automatically discovered from three directories (in order of precedenc
 
 Managed hook directories can be either a **single hook** or a **hook pack** (package directory).
 
+Hooks (including legacy `hooks.internal.handlers` modules) located in a directory that a sandbox container can write to are never loaded. That covers the sandbox `workspaceRoot`, any agent workspace mounted with `workspaceAccess: "rw"`, and writable `docker.binds` / `browser.binds` sources. With `workspaceAccess: "rw"`, put your own hooks in `~/.openclaw/hooks/` instead of `<workspace>/hooks/`. See [Sandboxing](/gateway/sandboxing).
+
 Each hook is a directory containing:
 
 ```

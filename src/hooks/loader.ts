@@ -7,6 +7,10 @@
 
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import {
+  isPathInSandboxWritableRoot,
+  resolveSandboxWritableHostRoots,
+} from "../agents/sandbox/host-writable-roots.js";
 import type { OpenClawConfig } from "../config/config.js";
 import { createSubsystemLogger } from "../logging/subsystem.js";
 import { resolveHookConfig } from "./config.js";
@@ -70,6 +74,12 @@ export async function loadInternalHooks(
         continue;
       }
 
+      const events = entry.metadata?.events ?? [];
+      if (events.length === 0) {
+        log.warn(`Hook '${entry.hook.name}' has no events defined in metadata`);
+        continue;
+      }
+
       try {
         // Import handler module with cache-busting
         const url = pathToFileURL(entry.hook.handlerPath).href;
@@ -82,13 +92,6 @@ export async function loadInternalHooks(
 
         if (typeof handler !== "function") {
           log.error(`Handler '${exportName}' from ${entry.hook.name} is not a function`);
-          continue;
-        }
-
-        // Register for all events listed in metadata
-        const events = entry.metadata?.events ?? [];
-        if (events.length === 0) {
-          log.warn(`Hook '${entry.hook.name}' has no events defined in metadata`);
           continue;
         }
 
@@ -114,6 +117,7 @@ export async function loadInternalHooks(
 
   // 2. Load legacy config handlers (backwards compatibility)
   const handlers = cfg.hooks.internal.handlers ?? [];
+  const sandboxWritableRoots = handlers.length > 0 ? resolveSandboxWritableHostRoots(cfg) : [];
   for (const handlerConfig of handlers) {
     try {
       // Legacy handler paths: keep them workspace-relative.
@@ -133,6 +137,12 @@ export async function loadInternalHooks(
       const rel = path.relative(baseDir, modulePath);
       if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
         log.error(`Handler module path must stay within workspaceDir: ${rawModule}`);
+        continue;
+      }
+      if (isPathInSandboxWritableRoot(modulePath, sandboxWritableRoots)) {
+        log.error(
+          `Handler module is in a directory sandboxed agents can write to; not loading: ${modulePath}`,
+        );
         continue;
       }
 
