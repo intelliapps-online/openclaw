@@ -274,6 +274,14 @@ async function extractZip(params: {
 
 type TarEntryInfo = { path: string; type: string; size: number };
 
+function readNonNegativeNumber(entry: unknown, key: string): number {
+  if (typeof entry !== "object" || entry === null || !(key in entry)) {
+    return 0;
+  }
+  const value = (entry as Record<string, unknown>)[key];
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
+}
+
 function readTarEntryInfo(entry: unknown): TarEntryInfo {
   const p =
     typeof entry === "object" && entry !== null && "path" in entry
@@ -283,14 +291,9 @@ function readTarEntryInfo(entry: unknown): TarEntryInfo {
     typeof entry === "object" && entry !== null && "type" in entry
       ? String((entry as { type: unknown }).type)
       : "";
-  const s =
-    typeof entry === "object" &&
-    entry !== null &&
-    "size" in entry &&
-    typeof (entry as { size?: unknown }).size === "number" &&
-    Number.isFinite((entry as { size: number }).size)
-      ? Math.max(0, Math.floor((entry as { size: number }).size))
-      : 0;
+  // `remain` is the body length the parser will feed to the entry; budget on
+  // whichever of it and the (PAX-overridable) `size` is larger.
+  const s = Math.max(readNonNegativeNumber(entry, "size"), readNonNegativeNumber(entry, "remain"));
   return { path: p, type: t, size: s };
 }
 
@@ -314,6 +317,7 @@ export async function extractArchive(params: {
     const strip = Math.max(0, Math.floor(params.stripComponents ?? 0));
     const limits = resolveExtractLimits(params.limits);
     let entryCount = 0;
+    let rejected = false;
     const budget = createByteBudgetTracker(limits);
     await withTimeout(
       tar.x({
@@ -323,7 +327,14 @@ export async function extractArchive(params: {
         gzip: params.tarGzip,
         preservePaths: false,
         strict: true,
-        onReadEntry(entry) {
+        // Checks run in `filter` because tar.Parser calls it before queueing the
+        // entry for tar.Unpack; returning false makes the parser discard the
+        // body. `onReadEntry` fires alongside Unpack's own listener, so the
+        // entry would already be opened and written by the time it aborted.
+        filter(_path, entry) {
+          if (rejected) {
+            return false;
+          }
           const info = readTarEntryInfo(entry);
 
           try {
@@ -331,7 +342,7 @@ export async function extractArchive(params: {
 
             const relPath = stripArchivePath(info.path, strip);
             if (!relPath) {
-              return;
+              return true;
             }
             validateArchiveEntryPath(relPath);
             resolveArchiveOutputPath({
@@ -354,12 +365,15 @@ export async function extractArchive(params: {
             entryCount += 1;
             assertArchiveEntryCountWithinLimit(entryCount, limits);
             budget.addEntrySize(info.size);
+            return true;
           } catch (err) {
+            rejected = true;
             const error = err instanceof Error ? err : new Error(String(err));
-            // Node's EventEmitter calls listeners with `this` bound to the
-            // emitter (tar.Unpack), which exposes Parser.abort().
-            const emitter = this as unknown as { abort?: (error: Error) => void };
-            emitter.abort?.(error);
+            // tar.Parser invokes `this.filter(...)`, so `this` is the parser
+            // (tar.Unpack), which exposes Parser.abort().
+            const parser = this as unknown as { abort?: (error: Error) => void };
+            parser.abort?.(error);
+            return false;
           }
         },
       }),
