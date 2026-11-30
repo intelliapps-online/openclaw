@@ -603,7 +603,12 @@ class NodeRuntime(context: Context) {
     nodeSession.disconnect()
   }
 
+  /** Must be called synchronously from the WebView JavaScript-interface callback. */
   fun handleCanvasA2UIActionFromWebView(payloadJson: String) {
+    // Bind the calling document before returning control to the page; later lookups could see a
+    // page the caller navigated to.
+    val documentUrl = canvas.captureDocumentUrl()
+    if (!a2uiHandler.isTrustedActionSource(documentUrl)) return
     scope.launch {
       val trimmed = payloadJson.trim()
       if (trimmed.isEmpty()) return@launch

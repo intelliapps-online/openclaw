@@ -2,6 +2,7 @@ package ai.openclaw.android.node
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.webkit.WebView
@@ -11,6 +12,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import android.util.Base64
 import org.json.JSONObject
 import kotlinx.serialization.json.Json
@@ -32,8 +36,6 @@ class CanvasController {
   @Volatile private var debugStatusTitle: String? = null
   @Volatile private var debugStatusSubtitle: String? = null
 
-  private val scaffoldAssetUrl = "file:///android_asset/CanvasScaffold/scaffold.html"
-
   private fun clampJpegQuality(quality: Double?): Int {
     val q = (quality ?: 0.82).coerceIn(0.1, 1.0)
     return (q * 100.0).toInt().coerceIn(1, 100)
@@ -54,6 +56,36 @@ class CanvasController {
   fun currentUrl(): String? = url
 
   fun isDefaultCanvas(): Boolean = url == null
+
+  /**
+   * Reads [WebView.getUrl] once. JavaScript-interface callbacks run on a binder thread while the
+   * calling page is blocked, so callers must invoke this synchronously from that callback to get
+   * the document that made the call; the value is read on the main thread and the binder thread
+   * waits for it. Returns null if there is no WebView or the read does not complete in time.
+   */
+  fun captureDocumentUrl(timeoutMs: Long = 2_000): String? {
+    val wv = webView ?: return null
+    if (Looper.myLooper() == Looper.getMainLooper()) {
+      return wv.url
+    }
+    val result = AtomicReference<String?>(null)
+    val done = CountDownLatch(1)
+    val posted =
+      Handler(Looper.getMainLooper()).post {
+        try {
+          result.set(wv.url)
+        } finally {
+          done.countDown()
+        }
+      }
+    if (!posted) return null
+    return try {
+      if (done.await(timeoutMs, TimeUnit.MILLISECONDS)) result.get() else null
+    } catch (_: InterruptedException) {
+      Thread.currentThread().interrupt()
+      null
+    }
+  }
 
   fun setDebugStatusEnabled(enabled: Boolean) {
     debugStatusEnabled = enabled
@@ -184,6 +216,8 @@ class CanvasController {
     }
 
   companion object {
+    const val scaffoldAssetUrl: String = "file:///android_asset/CanvasScaffold/scaffold.html"
+
     data class SnapshotParams(val format: SnapshotFormat, val quality: Double?, val maxWidth: Int?)
 
     fun parseNavigateUrl(paramsJson: String?): String {
