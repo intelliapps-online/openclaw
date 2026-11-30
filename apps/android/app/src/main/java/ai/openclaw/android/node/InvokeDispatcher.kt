@@ -55,17 +55,18 @@ class InvokeDispatcher(
 
     return when (command) {
       // Canvas commands
-      OpenClawCanvasCommand.Present.rawValue -> {
+      OpenClawCanvasCommand.Present.rawValue, OpenClawCanvasCommand.Navigate.rawValue -> {
         val url = CanvasController.parseNavigateUrl(paramsJson)
-        canvas.navigate(url)
+        if (!canvas.navigate(url)) {
+          return GatewaySession.InvokeResult.error(
+            code = "INVALID_REQUEST",
+            message =
+              "INVALID_REQUEST: canvas url must be a public https URL or the gateway canvas host",
+          )
+        }
         GatewaySession.InvokeResult.ok(null)
       }
       OpenClawCanvasCommand.Hide.rawValue -> GatewaySession.InvokeResult.ok(null)
-      OpenClawCanvasCommand.Navigate.rawValue -> {
-        val url = CanvasController.parseNavigateUrl(paramsJson)
-        canvas.navigate(url)
-        GatewaySession.InvokeResult.ok(null)
-      }
       OpenClawCanvasCommand.Eval.rawValue -> {
         val js =
           CanvasController.parseEvalJs(paramsJson)
@@ -76,6 +77,8 @@ class InvokeDispatcher(
         val result =
           try {
             canvas.eval(js)
+          } catch (err: CanvasController.DocumentNotAllowedException) {
+            return documentNotAllowed()
           } catch (err: Throwable) {
             return GatewaySession.InvokeResult.error(
               code = "NODE_BACKGROUND_UNAVAILABLE",
@@ -93,6 +96,8 @@ class InvokeDispatcher(
               quality = snapshotParams.quality,
               maxWidth = snapshotParams.maxWidth,
             )
+          } catch (err: CanvasController.DocumentNotAllowedException) {
+            return documentNotAllowed()
           } catch (err: Throwable) {
             return GatewaySession.InvokeResult.error(
               code = "NODE_BACKGROUND_UNAVAILABLE",
@@ -173,4 +178,10 @@ class InvokeDispatcher(
         )
     }
   }
+
+  private fun documentNotAllowed(): GatewaySession.InvokeResult =
+    GatewaySession.InvokeResult.error(
+      code = "INVALID_REQUEST",
+      message = "INVALID_REQUEST: canvas page origin not allowed",
+    )
 }

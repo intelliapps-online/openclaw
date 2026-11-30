@@ -44,7 +44,7 @@ class NodeRuntime(context: Context) {
 
   val prefs = SecurePrefs(appContext)
   private val deviceAuthStore = DeviceAuthStore(prefs)
-  val canvas = CanvasController()
+  val canvas = CanvasController(trustedCanvasHostUrl = { a2uiHandler.resolveA2uiHostUrl() })
   val camera = CameraCaptureManager(appContext)
   val location = LocationCaptureManager(appContext)
   val screenRecorder = ScreenRecordManager(appContext)

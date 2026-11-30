@@ -20,11 +20,15 @@ import kotlinx.serialization.json.JsonPrimitive
 import ai.openclaw.android.BuildConfig
 import kotlin.coroutines.resume
 
-class CanvasController {
+class CanvasController(
+  private val trustedCanvasHostUrl: () -> String? = { null },
+) {
   enum class SnapshotFormat(val rawValue: String) {
     Png("png"),
     Jpeg("jpeg"),
   }
+
+  class DocumentNotAllowedException : IllegalStateException("canvas document origin not allowed")
 
   @Volatile private var webView: WebView? = null
   @Volatile private var url: String? = null
@@ -32,7 +36,7 @@ class CanvasController {
   @Volatile private var debugStatusTitle: String? = null
   @Volatile private var debugStatusSubtitle: String? = null
 
-  private val scaffoldAssetUrl = "file:///android_asset/CanvasScaffold/scaffold.html"
+  private val scaffoldAssetUrl = CanvasUrlPolicy.SCAFFOLD_URL
 
   private fun clampJpegQuality(quality: Double?): Int {
     val q = (quality ?: 0.82).coerceIn(0.1, 1.0)
@@ -45,15 +49,29 @@ class CanvasController {
     applyDebugStatus()
   }
 
-  fun navigate(url: String) {
+  /**
+   * Shows the scaffold for blank, "/", or the scaffold URL; otherwise loads [url] only if
+   * [CanvasUrlPolicy] allows it. Returns false and leaves the current page as-is when rejected.
+   */
+  fun navigate(url: String): Boolean {
     val trimmed = url.trim()
-    this.url = if (trimmed.isBlank() || trimmed == "/") null else trimmed
-    reload()
+    val target =
+      when {
+        trimmed.isBlank() || trimmed == "/" || CanvasUrlPolicy.isScaffold(trimmed) -> null
+        CanvasUrlPolicy.isAllowedRemote(trimmed, trustedCanvasHostUrl()) -> trimmed
+        else -> return false
+      }
+    this.url = target
+    load(target)
+    return true
   }
 
   fun currentUrl(): String? = url
 
   fun isDefaultCanvas(): Boolean = url == null
+
+  /** Main-frame navigations the page starts (links, redirects, script) must pass the same policy. */
+  fun allowsNavigation(url: String?): Boolean = CanvasUrlPolicy.isAllowedDocument(url, trustedCanvasHostUrl())
 
   fun setDebugStatusEnabled(enabled: Boolean) {
     debugStatusEnabled = enabled
@@ -80,7 +98,17 @@ class CanvasController {
   }
 
   private fun reload() {
-    val currentUrl = url
+    val stored = url
+    // The trusted canvas host can change between gateway connections.
+    if (stored != null && !CanvasUrlPolicy.isAllowedRemote(stored, trustedCanvasHostUrl())) {
+      url = null
+      load(null)
+      return
+    }
+    load(stored)
+  }
+
+  private fun load(currentUrl: String?) {
     withWebViewOnMain { wv ->
       if (currentUrl == null) {
         if (BuildConfig.DEBUG) {
@@ -125,6 +153,7 @@ class CanvasController {
   suspend fun eval(javaScript: String): String =
     withContext(Dispatchers.Main) {
       val wv = webView ?: throw IllegalStateException("no webview")
+      requireAllowedDocument(wv)
       suspendCancellableCoroutine { cont ->
         wv.evaluateJavascript(javaScript) { result ->
           cont.resume(result ?: "")
@@ -135,6 +164,7 @@ class CanvasController {
   suspend fun snapshotPngBase64(maxWidth: Int?): String =
     withContext(Dispatchers.Main) {
       val wv = webView ?: throw IllegalStateException("no webview")
+      requireAllowedDocument(wv)
       val bmp = wv.captureBitmap()
       val scaled =
         if (maxWidth != null && maxWidth > 0 && bmp.width > maxWidth) {
@@ -152,6 +182,7 @@ class CanvasController {
   suspend fun snapshotBase64(format: SnapshotFormat, quality: Double?, maxWidth: Int?): String =
     withContext(Dispatchers.Main) {
       val wv = webView ?: throw IllegalStateException("no webview")
+      requireAllowedDocument(wv)
       val bmp = wv.captureBitmap()
       val scaled =
         if (maxWidth != null && maxWidth > 0 && bmp.width > maxWidth) {
@@ -170,6 +201,12 @@ class CanvasController {
       scaled.compress(compressFormat, compressQuality, out)
       Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
+
+  private fun requireAllowedDocument(wv: WebView) {
+    if (!CanvasUrlPolicy.isAllowedDocument(wv.url, trustedCanvasHostUrl())) {
+      throw DocumentNotAllowedException()
+    }
+  }
 
   private suspend fun WebView.captureBitmap(): Bitmap =
     suspendCancellableCoroutine { cont ->
