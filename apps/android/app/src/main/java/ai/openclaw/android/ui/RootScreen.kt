@@ -364,6 +364,34 @@ private fun CanvasView(viewModel: MainViewModel, modifier: Modifier = Modifier) 
               )
             }
 
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+              viewModel.canvas.shouldBlockNavigation(request.url.toString())
+
+            override fun shouldInterceptRequest(
+              view: WebView,
+              request: WebResourceRequest,
+            ): WebResourceResponse? {
+              val blocked =
+                viewModel.canvas.shouldBlockRequest(
+                  url = request.url.toString(),
+                  isForMainFrame = request.isForMainFrame,
+                  accept = request.requestHeaders["Accept"] ?: request.requestHeaders["accept"],
+                )
+              if (!blocked) return null
+              return WebResourceResponse(
+                "text/plain",
+                "utf-8",
+                403,
+                "Blocked",
+                emptyMap(),
+                java.io.ByteArrayInputStream(ByteArray(0)),
+              )
+            }
+
+            override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+              viewModel.canvas.onPageStarted(url)
+            }
+
             override fun onPageFinished(view: WebView, url: String?) {
               if (isDebuggable) {
                 Log.d("OpenClawWebView", "onPageFinished: $url")
