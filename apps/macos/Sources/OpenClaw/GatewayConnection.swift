@@ -108,7 +108,14 @@ actor GatewayConnection {
     private var configuredPassword: String?
 
     private var subscribers: [UUID: AsyncStream<GatewayPush>.Continuation] = [:]
-    private var lastSnapshot: HelloOk?
+    private var lastSnapshot: HelloOk? {
+        didSet {
+            // The canvas loads A2UI from the shared connection's advertised canvas host, so only that
+            // host may send canvas actions.
+            guard self === GatewayConnection.shared else { return }
+            CanvasA2UIActionMessageHandler.setTrustedCanvasHostUrl(self.lastSnapshot?.canvashosturl)
+        }
+    }
 
     init(
         configProvider: @escaping @Sendable () async throws -> Config = GatewayConnection.defaultConfigProvider,

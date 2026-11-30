@@ -154,8 +154,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     runtime.declineGatewayTrustPrompt()
   }
 
-  fun handleCanvasA2UIActionFromWebView(payloadJson: String) {
-    runtime.handleCanvasA2UIActionFromWebView(payloadJson)
+  fun handleCanvasA2UIActionFromWebView(payloadJson: String, sourceOrigin: String, isMainFrame: Boolean) {
+    runtime.handleCanvasA2UIActionFromWebView(payloadJson, sourceOrigin, isMainFrame)
   }
 
   fun loadChat(sessionKey: String) {

@@ -138,6 +138,8 @@ Tailnet (optional): if both devices are on Tailscale, use a MagicDNS name or tai
 This server injects a live-reload client into HTML and reloads on file changes.
 The A2UI host lives at `http://<gateway-host>:18789/__openclaw__/a2ui/`.
 
+A2UI actions are accepted only from the main frame of the canvas host URL the Gateway advertised (same scheme, host, and port). Pages on other hosts, including other names for the gateway host, can be displayed but cannot send actions to the agent.
+
 Canvas commands (foreground only):
 
 - `canvas.eval`, `canvas.snapshot`, `canvas.navigate` (use `{"url":""}` or `{"url":"/"}` to return to the default scaffold). `canvas.snapshot` returns `{ format, base64 }` (default `format="jpeg"`).

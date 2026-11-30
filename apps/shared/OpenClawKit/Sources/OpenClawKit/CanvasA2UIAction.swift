@@ -37,6 +37,52 @@ public enum OpenClawCanvasA2UIAction: Sendable {
         }
     }
 
+    /// Canvas actions are forwarded to the agent as prompts, so they are only accepted from the
+    /// canvas host the gateway advertised for this connection. Being on a LAN, a tailnet, or a
+    /// private address range does not make a page trusted.
+    ///
+    /// `port` of `nil` or `0` means the scheme's default port (matching `WKSecurityOrigin.port`).
+    public static func isCanvasHostOrigin(
+        scheme: String?,
+        host: String?,
+        port: Int?,
+        canvasHostUrl: String?) -> Bool
+    {
+        guard let raw = canvasHostUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty,
+              let base = URL(string: raw),
+              let expected = CanvasOrigin(scheme: base.scheme, host: base.host, port: base.port),
+              let actual = CanvasOrigin(scheme: scheme, host: host, port: port)
+        else { return false }
+        return expected == actual
+    }
+
+    public static func isCanvasHostURL(_ url: URL, canvasHostUrl: String?) -> Bool {
+        self.isCanvasHostOrigin(scheme: url.scheme, host: url.host, port: url.port, canvasHostUrl: canvasHostUrl)
+    }
+
+    private struct CanvasOrigin: Equatable {
+        let scheme: String
+        let host: String
+        let port: Int
+
+        init?(scheme: String?, host: String?, port: Int?) {
+            guard let scheme = scheme?.lowercased(), scheme == "http" || scheme == "https" else { return nil }
+            var host = (host ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if host.hasPrefix("["), host.hasSuffix("]") {
+                host = String(host.dropFirst().dropLast())
+            }
+            guard !host.isEmpty else { return nil }
+            self.scheme = scheme
+            self.host = host
+            if let port, port > 0 {
+                self.port = port
+            } else {
+                self.port = scheme == "https" ? 443 : 80
+            }
+        }
+    }
+
     public static func extractActionName(_ userAction: [String: Any]) -> String? {
         let keys = ["name", "action"]
         for key in keys {

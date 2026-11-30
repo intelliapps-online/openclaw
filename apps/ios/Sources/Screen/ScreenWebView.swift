@@ -140,10 +140,15 @@ private final class ScreenNavigationDelegate: NSObject, WKNavigationDelegate {
             return
         }
 
-        // Intercept openclaw:// deep links.
+        // Intercept openclaw:// deep links. They are forwarded to the agent without a prompt, so only
+        // trusted canvas pages may send them. `sourceFrame` is nil for app-initiated loads.
         if url.scheme?.lowercased() == "openclaw" {
             decisionHandler(.cancel)
-            self.controller?.onDeepLink?(url)
+            guard let controller = self.controller,
+                  let source = navigationAction.sourceFrame as WKFrameInfo?,
+                  controller.isTrustedCanvasFrame(source)
+            else { return }
+            controller.onDeepLink?(url)
             return
         }
 
@@ -178,11 +183,15 @@ private final class CanvasA2UIActionMessageHandler: NSObject, WKScriptMessageHan
         guard Self.handlerNames.contains(message.name) else { return }
         guard let controller else { return }
 
-        guard let url = message.webView?.url else { return }
+        // Authorize the frame that posted the message, not `webView.url`: the web view may already be
+        // navigating elsewhere when the message is delivered. Subframes are never trusted.
+        let frame = message.frameInfo
+        guard frame.isMainFrame, let url = frame.request.url else { return }
         if url.isFileURL {
-            guard controller.isTrustedCanvasUIURL(url) else { return }
+            guard frame.securityOrigin.protocol == "file", controller.isTrustedCanvasUIURL(url) else { return }
         } else {
-            // For security, only accept actions from local-network pages (e.g. the canvas host).
+            // Only the canvas host advertised by the gateway may send actions.
+            guard controller.isTrustedCanvasHostOrigin(frame.securityOrigin) else { return }
             guard controller.isLocalNetworkCanvasURL(url) else { return }
         }
 

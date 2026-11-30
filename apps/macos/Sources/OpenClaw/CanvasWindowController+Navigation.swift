@@ -17,9 +17,11 @@ extension CanvasWindowController {
         let scheme = url.scheme?.lowercased()
 
         // Deep links: allow local Canvas content to invoke the agent without bouncing through NSWorkspace.
+        // Check the frame that started the navigation; `webView.url` can already be a pending load.
+        // `sourceFrame` is nil for app-initiated loads.
         if scheme == "openclaw" {
-            if let currentScheme = self.webView.url?.scheme,
-               CanvasScheme.allSchemes.contains(currentScheme)
+            if let source = navigationAction.sourceFrame as WKFrameInfo?,
+               CanvasScheme.allSchemes.contains(source.securityOrigin.protocol.lowercased())
             {
                 Task { await DeepLinkHandler.shared.handle(url: url) }
             } else {

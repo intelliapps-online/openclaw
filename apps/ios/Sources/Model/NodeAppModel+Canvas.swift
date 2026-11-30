@@ -30,6 +30,7 @@ extension NodeAppModel {
     }
 
     func showA2UIOnConnectIfNeeded() async {
+        self.screen.trustedCanvasHostUrl = await self.gatewaySession.currentCanvasHostUrl()
         guard let a2uiUrl = await self.resolveA2UIHostURL() else {
             await MainActor.run {
                 self.lastAutoA2uiURL = nil
@@ -54,6 +55,7 @@ extension NodeAppModel {
     }
 
     func showLocalCanvasOnDisconnect() {
+        self.screen.trustedCanvasHostUrl = nil
         self.lastAutoA2uiURL = nil
         self.screen.showDefaultCanvas()
     }

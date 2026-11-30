@@ -33,4 +33,41 @@ import Testing
         #expect(msg.contains("instance=ipad16_6 ctx={\"city\":\"Vienna\"}"))
         #expect(msg.hasSuffix(" default=update_canvas"))
     }
+
+    @Test func canvasHostOriginRequiresAdvertisedSchemeHostAndPort() {
+        let advertised = "http://gateway-host.example:18789"
+        func accepts(_ raw: String, _ canvasHostUrl: String? = advertised) -> Bool {
+            OpenClawCanvasA2UIAction.isCanvasHostURL(URL(string: raw)!, canvasHostUrl: canvasHostUrl)
+        }
+
+        #expect(accepts("http://gateway-host.example:18789/__openclaw__/a2ui/?platform=ios"))
+        #expect(accepts("http://GATEWAY-HOST.example:18789/__openclaw__/canvas/"))
+        #expect(!accepts("https://gateway-host.example:18789/"))
+        #expect(!accepts("http://gateway-host.example:18790/"))
+        #expect(!accepts("http://gateway-host.example/"))
+        #expect(!accepts("http://other-host.example:18789/"))
+        #expect(!accepts("http://192.168.1.50:18789/"))
+        #expect(!accepts("http://printer:18789/"))
+        #expect(!accepts("file:///tmp/index.html"))
+        #expect(!accepts("http://gateway-host.example:18789/", nil))
+        #expect(!accepts("http://gateway-host.example:18789/", "  "))
+
+        #expect(accepts("https://node.tailnet.ts.net/__openclaw__/a2ui/", "https://node.tailnet.ts.net:443"))
+        #expect(accepts("http://[fd00::1]:18789/", "http://[fd00::1]:18789"))
+        #expect(OpenClawCanvasA2UIAction.isCanvasHostOrigin(
+            scheme: "https",
+            host: "node.tailnet.ts.net",
+            port: 0,
+            canvasHostUrl: "https://node.tailnet.ts.net:443"))
+        #expect(OpenClawCanvasA2UIAction.isCanvasHostOrigin(
+            scheme: "http",
+            host: "[fd00::1]",
+            port: 18789,
+            canvasHostUrl: "http://[fd00::1]:18789"))
+        #expect(!OpenClawCanvasA2UIAction.isCanvasHostOrigin(
+            scheme: "https",
+            host: "other-device.tailnet.ts.net",
+            port: 0,
+            canvasHostUrl: "https://node.tailnet.ts.net:443"))
+    }
 }
