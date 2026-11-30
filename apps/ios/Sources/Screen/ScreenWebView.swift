@@ -125,7 +125,8 @@ final class ScreenWebViewCoordinator: NSObject {
 
 // MARK: - Navigation Delegate
 
-/// Handles navigation policy to intercept openclaw:// deep links from canvas
+/// Intercepts openclaw:// deep links and applies the canvas URL policy to every navigation
+/// (agent loads, in-page links, script-driven location changes, redirects, and subframes).
 @MainActor
 private final class ScreenNavigationDelegate: NSObject, WKNavigationDelegate {
     weak var controller: ScreenController?
@@ -135,19 +136,40 @@ private final class ScreenNavigationDelegate: NSObject, WKNavigationDelegate {
         decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void)
     {
-        guard let url = navigationAction.request.url else {
-            decisionHandler(.allow)
+        guard let url = navigationAction.request.url, let controller = self.controller else {
+            decisionHandler(.cancel)
             return
         }
 
         // Intercept openclaw:// deep links.
         if url.scheme?.lowercased() == "openclaw" {
             decisionHandler(.cancel)
-            self.controller?.onDeepLink?(url)
+            controller.onDeepLink?(url)
             return
         }
 
+        if controller.canvasVerdict(for: url).isBlocked {
+            decisionHandler(.cancel)
+            return
+        }
+        if let frame = navigationAction.targetFrame, !frame.isMainFrame {
+            controller.didAllowSubframeNavigation(to: url)
+        }
         decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation _: WKNavigation?) {
+        guard let controller = self.controller else {
+            webView.stopLoading()
+            return
+        }
+        if let url = webView.url, controller.canvasVerdict(for: url).isBlocked {
+            webView.stopLoading()
+        }
+    }
+
+    func webView(_ webView: WKWebView, didCommit _: WKNavigation?) {
+        self.controller?.didCommitMainFrameNavigation(url: webView.url)
     }
 
     func webView(

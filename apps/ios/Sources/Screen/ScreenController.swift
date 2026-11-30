@@ -6,10 +6,26 @@ import WebKit
 @MainActor
 @Observable
 final class ScreenController {
+    /// Identity of the page an agent read (`canvas.eval` / `canvas.snapshot`) is authorized against.
+    struct CanvasDocument: Equatable, Sendable {
+        let generation: Int
+        let committedURL: URL?
+        let visibleURL: URL?
+        let verdict: OpenClawCanvasURLPolicy.Verdict
+
+        var displayURL: URL? {
+            self.committedURL ?? self.visibleURL
+        }
+    }
+
     private weak var activeWebView: WKWebView?
 
     var urlString: String = ""
     var errorText: String?
+
+    /// Gateway canvas host for the current connection. Only its canvas and A2UI pages are trusted;
+    /// every other private-network target stays blocked.
+    private(set) var trustedCanvasHostURL: URL?
 
     /// Callback invoked when an openclaw:// deep link is tapped in the canvas
     var onDeepLink: ((URL) -> Void)?
@@ -21,28 +37,46 @@ final class ScreenController {
     private var debugStatusTitle: String?
     private var debugStatusSubtitle: String?
 
+    @ObservationIgnored private var committedURL: URL?
+    @ObservationIgnored private var committedDocumentHasUntrustedFrames = false
+    @ObservationIgnored private var documentGeneration = 0
+    @ObservationIgnored private var approvedReadDocument: CanvasDocument?
+    @ObservationIgnored private weak var guardedWebView: WKWebView?
+    @ObservationIgnored private var guardedHostKey: String?
+    @ObservationIgnored private var networkGuardTask: Task<Bool, Never>?
+    @ObservationIgnored private var networkGuardTaskKey: String?
+
     init() {
         self.reload()
     }
 
-    func navigate(to urlString: String) {
+    /// Loads `urlString` if the canvas URL policy allows it. Refused targets leave the current page
+    /// untouched and return `false`.
+    @discardableResult
+    func navigate(to urlString: String) -> Bool {
         let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            self.urlString = ""
-            self.reload()
-            return
-        }
-        if let url = URL(string: trimmed),
-           !url.isFileURL,
-           let host = url.host,
-           Self.isLoopbackHost(host)
-        {
-            // Never try to load loopback URLs from a remote gateway.
+        if trimmed.isEmpty || trimmed == "/" {
             self.showDefaultCanvas()
-            return
+            return true
         }
-        self.urlString = (trimmed == "/" ? "" : trimmed)
+        guard let url = URL(string: trimmed), !self.canvasVerdict(for: url).isBlocked else {
+            return false
+        }
+        self.urlString = trimmed
         self.reload()
+        return true
+    }
+
+    func setTrustedCanvasHostURL(_ url: URL?) {
+        guard self.trustedCanvasHostURL != url else { return }
+        self.trustedCanvasHostURL = url
+    }
+
+    func canvasVerdict(for url: URL) -> OpenClawCanvasURLPolicy.Verdict {
+        OpenClawCanvasURLPolicy.evaluate(
+            url,
+            trustedFileURLs: Self.canvasScaffoldURL.map { [$0] } ?? [],
+            canvasHostURL: self.trustedCanvasHostURL)
     }
 
     func reload() {
@@ -50,22 +84,154 @@ final class ScreenController {
         guard let webView = self.activeWebView else { return }
 
         let trimmed = self.urlString.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            guard let url = Self.canvasScaffoldURL else { return }
+        guard !trimmed.isEmpty, let url = URL(string: trimmed), !self.canvasVerdict(for: url).isBlocked else {
+            if !trimmed.isEmpty {
+                self.urlString = ""
+            }
+            guard let scaffold = Self.canvasScaffoldURL else { return }
             self.errorText = nil
-            webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+            webView.loadFileURL(scaffold, allowingReadAccessTo: scaffold.deletingLastPathComponent())
             return
         }
 
-        guard let url = URL(string: trimmed) else {
-            self.errorText = "Invalid URL: \(trimmed)"
+        // Pages other than the bundled scaffold only load once the network guard for the current
+        // canvas host is installed, so they can never reach private hosts through subresources.
+        guard self.isNetworkGuardReady(for: webView) else {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if await self.prepareNetworkGuard() {
+                    self.reload()
+                } else {
+                    self.errorText = "Canvas network guard unavailable"
+                }
+            }
             return
         }
         self.errorText = nil
         if url.isFileURL {
+            // The policy only admits the bundled scaffold as a file URL.
             webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
         } else {
             webView.load(URLRequest(url: url))
+        }
+    }
+
+    // MARK: - Network guard
+
+    private var networkGuardKey: String {
+        self.trustedCanvasHostURL?.absoluteString ?? ""
+    }
+
+    private func isNetworkGuardReady(for webView: WKWebView) -> Bool {
+        self.guardedWebView === webView && self.guardedHostKey == self.networkGuardKey
+    }
+
+    /// Installs (or refreshes) the content rules that block private-network subresource loads.
+    func prepareNetworkGuard() async -> Bool {
+        guard let webView = self.activeWebView else { return false }
+        if self.isNetworkGuardReady(for: webView) { return true }
+        let key = self.networkGuardKey
+        let task: Task<Bool, Never>
+        if let existing = self.networkGuardTask, self.networkGuardTaskKey == key {
+            task = existing
+        } else {
+            let host = self.trustedCanvasHostURL
+            task = Task { @MainActor [weak self, weak webView] in
+                guard let list = await CanvasNetworkGuard.compile(canvasHost: host) else { return false }
+                guard let self, let webView, self.activeWebView === webView, self.networkGuardKey == key else {
+                    return false
+                }
+                let contentController = webView.configuration.userContentController
+                contentController.removeAllContentRuleLists()
+                contentController.add(list)
+                self.guardedWebView = webView
+                self.guardedHostKey = key
+                return true
+            }
+            self.networkGuardTask = task
+            self.networkGuardTaskKey = key
+        }
+        _ = await task.value
+        if self.networkGuardTaskKey == key {
+            self.networkGuardTask = nil
+            self.networkGuardTaskKey = nil
+        }
+        guard let current = self.activeWebView else { return false }
+        return self.isNetworkGuardReady(for: current)
+    }
+
+    // MARK: - Document identity for agent reads
+
+    func didCommitMainFrameNavigation(url: URL?) {
+        self.committedURL = url
+        self.committedDocumentHasUntrustedFrames = false
+        self.documentGeneration += 1
+        if let url, self.canvasVerdict(for: url).isBlocked {
+            self.showDefaultCanvas()
+        }
+    }
+
+    func didAllowSubframeNavigation(to url: URL) {
+        guard self.canvasVerdict(for: url) != .trustedCanvas else { return }
+        guard !self.committedDocumentHasUntrustedFrames else { return }
+        self.committedDocumentHasUntrustedFrames = true
+        self.documentGeneration += 1
+    }
+
+    func currentDocument() -> CanvasDocument {
+        let visibleURL = self.activeWebView?.url
+        let committed = self.committedURL.map(self.canvasVerdict(for:)) ?? .trustedCanvas
+        let visible = visibleURL.map(self.canvasVerdict(for:)) ?? .trustedCanvas
+        let verdict: OpenClawCanvasURLPolicy.Verdict
+        if committed.isBlocked {
+            verdict = committed
+        } else if visible.isBlocked {
+            verdict = visible
+        } else if committed == .trustedCanvas, visible == .trustedCanvas, !self.committedDocumentHasUntrustedFrames {
+            verdict = .trustedCanvas
+        } else {
+            verdict = .publicWeb
+        }
+        return CanvasDocument(
+            generation: self.documentGeneration,
+            committedURL: self.committedURL,
+            visibleURL: visibleURL,
+            verdict: verdict)
+    }
+
+    func isReadApproved(for document: CanvasDocument) -> Bool {
+        self.approvedReadDocument == document
+    }
+
+    func approveReads(for document: CanvasDocument) {
+        self.approvedReadDocument = document
+    }
+
+    /// Runs agent JavaScript and returns its result only if the page is still the authorized one.
+    func eval(javaScript: String, authorizedFor document: CanvasDocument) async throws -> String {
+        try self.requireCurrentDocument(document)
+        let result = try await self.eval(javaScript: javaScript)
+        try self.requireCurrentDocument(document)
+        return result
+    }
+
+    func snapshotBase64(
+        maxWidth: CGFloat? = nil,
+        format: OpenClawCanvasSnapshotFormat,
+        quality: Double? = nil,
+        authorizedFor document: CanvasDocument) async throws -> String
+    {
+        try self.requireCurrentDocument(document)
+        let result = try await self.snapshotBase64(maxWidth: maxWidth, format: format, quality: quality)
+        try self.requireCurrentDocument(document)
+        return result
+    }
+
+    private func requireCurrentDocument(_ document: CanvasDocument) throws {
+        guard self.currentDocument() == document else {
+            throw NSError(domain: "Screen", code: 4, userInfo: [
+                NSLocalizedDescriptionKey: "CANVAS_PAGE_CHANGED: canvas page changed during the request",
+            ])
         }
     }
 
@@ -233,8 +399,14 @@ final class ScreenController {
 
     func attachWebView(_ webView: WKWebView) {
         self.activeWebView = webView
+        self.committedURL = nil
+        self.committedDocumentHasUntrustedFrames = false
+        self.documentGeneration += 1
         self.reload()
         self.applyDebugStatusIfNeeded()
+        Task { @MainActor [weak self] in
+            _ = await self?.prepareNetworkGuard()
+        }
     }
 
     func detachWebView(_ webView: WKWebView) {
@@ -258,17 +430,6 @@ final class ScreenController {
         ext: "html",
         subdirectory: "CanvasScaffold")
 
-    private static func isLoopbackHost(_ host: String) -> Bool {
-        let normalized = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if normalized.isEmpty { return true }
-        if normalized == "localhost" || normalized == "::1" || normalized == "0.0.0.0" {
-            return true
-        }
-        if normalized == "127.0.0.1" || normalized.hasPrefix("127.") {
-            return true
-        }
-        return false
-    }
     func isTrustedCanvasUIURL(_ url: URL) -> Bool {
         guard url.isFileURL else { return false }
         let std = url.standardizedFileURL
