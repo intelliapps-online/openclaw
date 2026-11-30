@@ -64,23 +64,25 @@ export function isBotMentionedFromTargets(
     return true;
   }
 
-  // Fallback: detect body containing our own number (with or without +, spacing)
-  if (targets.selfE164) {
-    const selfDigits = targets.selfE164.replace(/\D/g, "");
-    if (selfDigits) {
-      const bodyDigits = bodyClean.replace(/[^\d]/g, "");
-      if (bodyDigits.includes(selfDigits)) {
-        return true;
-      }
-      const bodyNoSpace = msg.body.replace(/[\s-]/g, "");
-      const pattern = new RegExp(`\\+?${selfDigits}`, "i");
-      if (pattern.test(bodyNoSpace)) {
-        return true;
-      }
-    }
+  // Fallback: detect our own number written as a single token in the body.
+  if (targets.selfE164 && bodyContainsPhoneToken(msg.body, targets.selfE164)) {
+    return true;
   }
 
   return false;
+}
+
+/**
+ * Match the number only as one unbroken run of digits (optionally prefixed with "+").
+ * Runs on the raw body and requires non-digit boundaries so separate figures,
+ * separators, or invisible characters cannot be joined into the number.
+ */
+function bodyContainsPhoneToken(body: string, e164: string): boolean {
+  const digits = e164.replace(/\D/g, "");
+  if (!digits) {
+    return false;
+  }
+  return new RegExp(`(?<!\\p{Nd})\\+?${digits}(?!\\p{Nd})`, "u").test(body ?? "");
 }
 
 export function debugMention(
