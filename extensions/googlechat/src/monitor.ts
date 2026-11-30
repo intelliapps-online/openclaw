@@ -315,9 +315,10 @@ export function isSenderAllowed(
   });
 }
 
+// Match only on the immutable space resource name (spaces/...). Space display names are
+// set by space members, so keying on them would let any space impersonate an allowlisted one.
 function resolveGroupConfig(params: {
   groupId: string;
-  groupName?: string | null;
   groups?: Record<
     string,
     {
@@ -329,19 +330,15 @@ function resolveGroupConfig(params: {
     }
   >;
 }) {
-  const { groupId, groupName, groups } = params;
+  const { groupId, groups } = params;
   const entries = groups ?? {};
   const keys = Object.keys(entries);
   if (keys.length === 0) {
     return { entry: undefined, allowlistConfigured: false };
   }
-  const normalizedName = groupName?.trim().toLowerCase();
-  const candidates = [groupId, groupName ?? "", normalizedName ?? ""].filter(Boolean);
-  let entry = candidates.map((candidate) => entries[candidate]).find(Boolean);
-  if (!entry && normalizedName) {
-    entry = entries[normalizedName];
-  }
-  const fallback = entries["*"];
+  const entry =
+    groupId && groupId !== "*" && Object.hasOwn(entries, groupId) ? entries[groupId] : undefined;
+  const fallback = Object.hasOwn(entries, "*") ? entries["*"] : undefined;
   return { entry: entry ?? fallback, allowlistConfigured: true, fallback };
 }
 
@@ -435,7 +432,6 @@ async function processMessageWithPipeline(params: {
   const groupPolicy = account.config.groupPolicy ?? defaultGroupPolicy ?? "allowlist";
   const groupConfigResolved = resolveGroupConfig({
     groupId: spaceId,
-    groupName: space.displayName ?? null,
     groups: account.config.groups ?? undefined,
   });
   const groupEntry = groupConfigResolved.entry;

@@ -54,7 +54,7 @@ export type GoogleChatAccountConfig = {
   groupPolicy?: GroupPolicy;
   /** Optional allowlist for space senders (user ids or emails). */
   groupAllowFrom?: Array<string | number>;
-  /** Per-space configuration keyed by space id or name. */
+  /** Per-space configuration keyed by space id (spaces/...); display names are not matched. */
   groups?: Record<string, GoogleChatGroupConfig>;
   /** Service account JSON (inline string or object). */
   serviceAccount?: string | Record<string, unknown>;

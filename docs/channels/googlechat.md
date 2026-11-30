@@ -192,6 +192,7 @@ Use these identifiers for delivery and allowlists:
 
 Notes:
 
+- `groups` keys must be space ids (`spaces/<spaceId>`) or `"*"`. Space display names are not matched, because any space member can change them.
 - Service account credentials can also be passed inline with `serviceAccount` (JSON string).
 - Default webhook path is `/googlechat` if `webhookPath` isn’t set.
 - Reactions are available via the `reactions` tool and `channels action` when `actions.reactions` is enabled.
