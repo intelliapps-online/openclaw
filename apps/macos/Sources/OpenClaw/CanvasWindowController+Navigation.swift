@@ -30,11 +30,23 @@ extension CanvasWindowController {
             return
         }
 
+        // Private, loopback, and local-network pages (other than the gateway canvas host) never load,
+        // whether an agent asked for them directly or a page/script redirected there.
+        if scheme == "https" || scheme == "http" {
+            guard !self.canvasVerdict(for: url).isBlocked else {
+                decisionHandler(.cancel)
+                return
+            }
+            if let frame = navigationAction.targetFrame, !frame.isMainFrame {
+                self.didAllowSubframeNavigation(to: url)
+            }
+            decisionHandler(.allow)
+            return
+        }
+
         // Keep web content inside the panel when reasonable.
         // `about:blank` and friends are common internal navigations for WKWebView; never send them to NSWorkspace.
         if CanvasScheme.allSchemes.contains(scheme ?? "")
-            || scheme == "https"
-            || scheme == "http"
             || scheme == "about"
             || scheme == "blob"
             || scheme == "data"
@@ -56,6 +68,20 @@ extension CanvasWindowController {
             canvasWindowLogger.debug("no application to open url \(url.absoluteString, privacy: .public)")
         }
         decisionHandler(.cancel)
+    }
+
+    func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation _: WKNavigation?) {
+        if let url = webView.url, self.canvasVerdict(for: url).isBlocked {
+            webView.stopLoading()
+        }
+    }
+
+    func webView(_ webView: WKWebView, didCommit _: WKNavigation?) {
+        self.didCommitMainFrameNavigation(url: webView.url)
+        if let url = webView.url, self.canvasVerdict(for: url).isBlocked {
+            webView.stopLoading()
+            self.load(target: "/")
+        }
     }
 
     func webView(_: WKWebView, didFinish _: WKNavigation?) {
