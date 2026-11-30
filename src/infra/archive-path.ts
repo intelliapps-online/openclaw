@@ -47,6 +47,26 @@ export function stripArchivePath(entryPath: string, stripComponents: number): st
   return result;
 }
 
+/**
+ * node-tar's `strip` counts every raw segment, including "." and empty ones,
+ * so "./pkg/file" with strip=1 lands at "pkg/file". Mirror that so validation
+ * sees the path tar will actually write.
+ */
+export function stripTarEntryPath(entryPath: string, stripComponents: number): string | null {
+  const parts = normalizeArchiveEntryPath(entryPath).split("/");
+  const strip = Math.max(0, Math.floor(stripComponents));
+  if (parts.length < strip) {
+    return null;
+  }
+  // tar strips any root left behind (e.g. "a//b" -> "/b" -> "b").
+  const stripped = parts.slice(strip).join("/").replace(/^\/+/, "");
+  const result = path.posix.normalize(stripped);
+  if (!result || result === "." || result === "./") {
+    return null;
+  }
+  return result;
+}
+
 export function resolveArchiveOutputPath(params: {
   rootDir: string;
   relPath: string;
