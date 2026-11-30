@@ -92,7 +92,8 @@ Approve via:
   - `channels.zalouser.groups` (keys are group IDs or names)
 - Block all groups: `channels.zalouser.groupPolicy = "disabled"`.
 - The configure wizard can prompt for group allowlists.
-- On startup, OpenClaw resolves group/user names in allowlists to IDs and logs the mapping; unresolved entries are kept as typed.
+- On startup, OpenClaw resolves group/user names in allowlists to IDs and logs the mapping; unresolved user entries are kept as typed.
+- Group messages are matched by group ID only. A group name key is resolved to an ID once at startup and only when exactly one group has that name; unresolved or ambiguous group names are ignored. Group names can be changed by members and are not unique, so prefer group IDs.
 
 Example:
 

@@ -62,39 +62,29 @@ function isSenderAllowed(senderId: string, allowFrom: string[]): boolean {
   });
 }
 
-function normalizeGroupSlug(raw?: string | null): string {
-  const trimmed = raw?.trim().toLowerCase() ?? "";
-  if (!trimmed) {
-    return "";
-  }
-  return trimmed
-    .replace(/^#/, "")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+/** Returns the numeric group id a groups config key names, or undefined for title keys. */
+function parseGroupIdKey(key: string): string | undefined {
+  const cleaned = normalizeZalouserEntry(key)
+    .replace(/^group:/i, "")
+    .trim();
+  return /^\d+$/.test(cleaned) ? cleaned : undefined;
 }
 
+// Group titles are set by group members and are not unique, so only the numeric
+// group id from the listener is compared against allowlist keys.
 function isGroupAllowed(params: {
   groupId: string;
-  groupName?: string | null;
   groups: Record<string, { allow?: boolean; enabled?: boolean }>;
 }): boolean {
   const groups = params.groups ?? {};
-  const keys = Object.keys(groups);
-  if (keys.length === 0) {
-    return false;
-  }
-  const candidates = [
-    params.groupId,
-    `group:${params.groupId}`,
-    params.groupName ?? "",
-    normalizeGroupSlug(params.groupName ?? ""),
-  ].filter(Boolean);
-  for (const candidate of candidates) {
-    const entry = groups[candidate];
-    if (!entry) {
-      continue;
+  const groupId = params.groupId?.trim();
+  if (groupId && /^\d+$/.test(groupId)) {
+    const entry =
+      groups[groupId] ??
+      Object.entries(groups).find(([key, value]) => value && parseGroupIdKey(key) === groupId)?.[1];
+    if (entry) {
+      return entry.allow !== false && entry.enabled !== false;
     }
-    return entry.allow !== false && entry.enabled !== false;
   }
   const wildcard = groups["*"];
   if (wildcard) {
@@ -174,7 +164,6 @@ async function processMessage(
   const isGroup = metadata?.isGroup ?? false;
   const senderId = metadata?.fromId ?? threadId;
   const senderName = metadata?.senderName ?? "";
-  const groupName = metadata?.threadName ?? "";
   const chatId = threadId;
 
   const defaultGroupPolicy = config.channels?.defaults?.groupPolicy;
@@ -186,7 +175,7 @@ async function processMessage(
       return;
     }
     if (groupPolicy === "allowlist") {
-      const allowed = isGroupAllowed({ groupId: chatId, groupName, groups });
+      const allowed = isGroupAllowed({ groupId: chatId, groups });
       if (!allowed) {
         logVerbose(core, runtime, `zalouser: drop group ${chatId} (not allowlisted)`);
         return;
@@ -495,48 +484,65 @@ export async function monitorZalouserProvider(
       }
     }
 
+    // Title keys are bound to a group id once, here, and then dropped so the
+    // listener's (member-editable) group title is never used for authorization.
     const groupsConfig = account.config.groups ?? {};
     const groupKeys = Object.keys(groupsConfig).filter((key) => key !== "*");
     if (groupKeys.length > 0) {
-      const result = await runZca(["group", "list", "-j"], { profile, timeout: 15000 });
-      if (result.ok) {
-        const groups = parseJsonOutput<ZcaGroup[]>(result.stdout) ?? [];
-        const byName = buildNameIndex(groups, (group) => group.name);
-        const mapping: string[] = [];
-        const unresolved: string[] = [];
-        const nextGroups = { ...groupsConfig };
-        for (const entry of groupKeys) {
-          const cleaned = normalizeZalouserEntry(entry);
-          if (/^\d+$/.test(cleaned)) {
-            if (!nextGroups[cleaned]) {
-              nextGroups[cleaned] = groupsConfig[entry];
+      const nextGroups: NonNullable<typeof groupsConfig> = {};
+      if (groupsConfig["*"]) {
+        nextGroups["*"] = groupsConfig["*"];
+      }
+      const mapping: string[] = [];
+      const unresolved: string[] = [];
+      const titleKeys: string[] = [];
+      for (const entry of groupKeys) {
+        const id = parseGroupIdKey(entry);
+        if (!id) {
+          titleKeys.push(entry);
+          continue;
+        }
+        if (!nextGroups[id]) {
+          nextGroups[id] = groupsConfig[entry];
+        }
+        if (id !== entry) {
+          mapping.push(`${entry}→${id}`);
+        }
+      }
+      if (titleKeys.length > 0) {
+        const result = await runZca(["group", "list", "-j"], { profile, timeout: 15000 });
+        if (result.ok) {
+          const groups = parseJsonOutput<ZcaGroup[]>(result.stdout) ?? [];
+          const byName = buildNameIndex(groups, (group) => group.name);
+          for (const entry of titleKeys) {
+            const matches = (byName.get(normalizeZalouserEntry(entry).toLowerCase()) ?? []).filter(
+              (group) => Boolean(group.groupId),
+            );
+            if (matches.length !== 1) {
+              unresolved.push(matches.length > 1 ? `${entry} (ambiguous)` : entry);
+              continue;
             }
-            mapping.push(`${entry}→${cleaned}`);
-            continue;
-          }
-          const matches = byName.get(cleaned.toLowerCase()) ?? [];
-          const match = matches[0];
-          const id = match?.groupId ? String(match.groupId) : undefined;
-          if (id) {
+            const id = String(matches[0].groupId);
             if (!nextGroups[id]) {
               nextGroups[id] = groupsConfig[entry];
             }
             mapping.push(`${entry}→${id}`);
-          } else {
-            unresolved.push(entry);
           }
+        } else {
+          unresolved.push(...titleKeys);
+          runtime.log?.(
+            `zalouser group resolve failed; ignoring group title entries. ${result.stderr}`,
+          );
         }
-        account = {
-          ...account,
-          config: {
-            ...account.config,
-            groups: nextGroups,
-          },
-        };
-        summarizeMapping("zalouser groups", mapping, unresolved, runtime);
-      } else {
-        runtime.log?.(`zalouser group resolve failed; using config entries. ${result.stderr}`);
       }
+      account = {
+        ...account,
+        config: {
+          ...account.config,
+          groups: nextGroups,
+        },
+      };
+      summarizeMapping("zalouser groups", mapping, unresolved, runtime);
     }
   } catch (err) {
     runtime.log?.(`zalouser resolve failed; using config entries. ${String(err)}`);

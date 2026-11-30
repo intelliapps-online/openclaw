@@ -273,7 +273,8 @@ async function resolveZalouserGroups(params: {
       return { input, resolved: true, id: trimmed };
     }
     const matches = byName.get(trimmed.toLowerCase()) ?? [];
-    const match = matches[0];
+    // Group titles are not unique; only resolve a title that names exactly one group.
+    const match = matches.length === 1 ? matches[0] : undefined;
     return match?.groupId
       ? { input, resolved: true, id: String(match.groupId) }
       : { input, resolved: false };
