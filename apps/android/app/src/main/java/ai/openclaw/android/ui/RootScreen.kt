@@ -6,7 +6,6 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.util.Log
 import android.view.View
-import android.webkit.JavascriptInterface
 import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -18,6 +17,7 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -398,11 +398,22 @@ private fun CanvasView(viewModel: MainViewModel, modifier: Modifier = Modifier) 
           }
         // Use default layer/background; avoid forcing a black fill over WebView content.
 
-        val a2uiBridge =
-          CanvasA2UIActionBridge { payload ->
-            viewModel.handleCanvasA2UIActionFromWebView(payload)
+        // A JavascriptInterface is exposed to every page and frame without saying who called it. The message
+        // listener reports the sending frame's origin, which the runtime checks against the canvas host.
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+          WebViewCompat.addWebMessageListener(this, CANVAS_A2UI_ACTION_BRIDGE_NAME, setOf("*")) {
+              _,
+              message,
+              sourceOrigin,
+              isMainFrame,
+              _ ->
+            val payload = message.data?.trim().orEmpty()
+            if (payload.isEmpty()) return@addWebMessageListener
+            viewModel.handleCanvasA2UIActionFromWebView(payload, sourceOrigin.toString(), isMainFrame)
           }
-        addJavascriptInterface(a2uiBridge, CanvasA2UIActionBridge.interfaceName)
+        } else {
+          Log.w("OpenClawWebView", "WebView lacks WEB_MESSAGE_LISTENER; canvas actions disabled")
+        }
         viewModel.canvas.attach(this)
       }
     },
@@ -415,15 +426,4 @@ private fun disableForceDarkIfSupported(settings: WebSettings) {
   WebSettingsCompat.setForceDark(settings, WebSettingsCompat.FORCE_DARK_OFF)
 }
 
-private class CanvasA2UIActionBridge(private val onMessage: (String) -> Unit) {
-  @JavascriptInterface
-  fun postMessage(payload: String?) {
-    val msg = payload?.trim().orEmpty()
-    if (msg.isEmpty()) return
-    onMessage(msg)
-  }
-
-  companion object {
-    const val interfaceName: String = "openclawCanvasA2UIAction"
-  }
-}
+private const val CANVAS_A2UI_ACTION_BRIDGE_NAME = "openclawCanvasA2UIAction"

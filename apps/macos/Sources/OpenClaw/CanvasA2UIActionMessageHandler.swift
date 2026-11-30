@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import OpenClawIPC
 import OpenClawKit
+import Synchronization
 import WebKit
 
 final class CanvasA2UIActionMessageHandler: NSObject, WKScriptMessageHandler {
@@ -18,11 +19,17 @@ final class CanvasA2UIActionMessageHandler: NSObject, WKScriptMessageHandler {
     func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage) {
         guard Self.allMessageNames.contains(message.name) else { return }
 
-        // Only accept actions from local Canvas content (not arbitrary web pages).
-        guard let webView = message.webView, let url = webView.url else { return }
-        if let scheme = url.scheme, CanvasScheme.allSchemes.contains(scheme) {
+        // Only accept actions from local Canvas content or the gateway's canvas host (not arbitrary
+        // web pages). Authorize the frame that posted the message, not `webView.url`: the web view
+        // may already be navigating elsewhere when the message is delivered.
+        let frame = message.frameInfo
+        guard let webView = message.webView, frame.isMainFrame, let url = frame.request.url else { return }
+        let origin = frame.securityOrigin
+        if let scheme = url.scheme, CanvasScheme.allSchemes.contains(scheme),
+           origin.protocol.lowercased() == scheme.lowercased()
+        {
             // ok
-        } else if Self.isLocalNetworkCanvasURL(url) {
+        } else if Self.isLocalNetworkCanvasURL(url), Self.isTrustedCanvasHostOrigin(origin) {
             // ok
         } else {
             return
@@ -108,22 +115,35 @@ final class CanvasA2UIActionMessageHandler: NSObject, WKScriptMessageHandler {
         }
     }
 
-    static func isLocalNetworkCanvasURL(_ url: URL) -> Bool {
+    /// Canvas host URL from the current gateway snapshot (see `GatewayConnection`).
+    private nonisolated static let trustedCanvasHostUrl = Mutex<String?>(nil)
+
+    nonisolated static func setTrustedCanvasHostUrl(_ raw: String?) {
+        self.trustedCanvasHostUrl.withLock { $0 = raw }
+    }
+
+    /// True only for pages on the canvas host the connected gateway advertised. Other LAN, tailnet,
+    /// or private-range pages are untrusted even though the canvas can load them.
+    nonisolated static func isLocalNetworkCanvasURL(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
             return false
         }
         guard let host = url.host?.trimmingCharacters(in: .whitespacesAndNewlines), !host.isEmpty else {
             return false
         }
-        if host == "localhost" { return true }
-        if host.hasSuffix(".local") { return true }
-        if host.hasSuffix(".ts.net") { return true }
-        if host.hasSuffix(".tailscale.net") { return true }
-        if !host.contains("."), !host.contains(":") { return true }
-        if let ipv4 = Self.parseIPv4(host) {
-            return Self.isLocalNetworkIPv4(ipv4)
-        }
-        return false
+        return OpenClawCanvasA2UIAction.isCanvasHostOrigin(
+            scheme: scheme,
+            host: host,
+            port: url.port,
+            canvasHostUrl: self.trustedCanvasHostUrl.withLock { $0 })
+    }
+
+    static func isTrustedCanvasHostOrigin(_ origin: WKSecurityOrigin) -> Bool {
+        OpenClawCanvasA2UIAction.isCanvasHostOrigin(
+            scheme: origin.protocol,
+            host: origin.host,
+            port: origin.port,
+            canvasHostUrl: self.trustedCanvasHostUrl.withLock { $0 })
     }
 
     static func parseIPv4(_ host: String) -> (UInt8, UInt8, UInt8, UInt8)? {

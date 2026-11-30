@@ -66,17 +66,28 @@ private func mountScreen(_ screen: ScreenController) throws -> (ScreenWebViewCoo
         }
     }
 
-    @Test @MainActor func localNetworkCanvasURLsAreAllowed() {
+    @Test @MainActor func onlyAdvertisedCanvasHostIsTrusted() {
         let screen = ScreenController()
-        #expect(screen.isLocalNetworkCanvasURL(URL(string: "http://localhost:18789/")!) == true)
-        #expect(screen.isLocalNetworkCanvasURL(URL(string: "http://openclaw.local:18789/")!) == true)
-        #expect(screen.isLocalNetworkCanvasURL(URL(string: "http://peters-mac-studio-1:18789/")!) == true)
-        #expect(screen.isLocalNetworkCanvasURL(URL(string: "https://peters-mac-studio-1.ts.net:18789/")!) == true)
-        #expect(screen.isLocalNetworkCanvasURL(URL(string: "http://192.168.0.10:18789/")!) == true)
-        #expect(screen.isLocalNetworkCanvasURL(URL(string: "http://10.0.0.10:18789/")!) == true)
-        #expect(screen.isLocalNetworkCanvasURL(URL(string: "http://100.123.224.76:18789/")!) == true) // Tailscale CGNAT
+        #expect(screen.isLocalNetworkCanvasURL(URL(string: "http://192.168.0.10:18789/")!) == false)
+
+        screen.trustedCanvasHostUrl = "http://192.168.0.10:18789"
+        #expect(screen.isLocalNetworkCanvasURL(
+            URL(string: "http://192.168.0.10:18789/__openclaw__/a2ui/?platform=ios")!) == true)
+        #expect(screen.isLocalNetworkCanvasURL(URL(string: "http://192.168.0.10:8080/")!) == false)
+        #expect(screen.isLocalNetworkCanvasURL(URL(string: "http://192.168.0.11:18789/")!) == false)
+        #expect(screen.isLocalNetworkCanvasURL(URL(string: "http://10.0.0.10:18789/")!) == false)
+        #expect(screen.isLocalNetworkCanvasURL(URL(string: "http://localhost:18789/")!) == false)
+        #expect(screen.isLocalNetworkCanvasURL(URL(string: "http://openclaw.local:18789/")!) == false)
+        #expect(screen.isLocalNetworkCanvasURL(URL(string: "http://gateway-host:18789/")!) == false)
+        #expect(screen.isLocalNetworkCanvasURL(URL(string: "https://gateway-host.ts.net/")!) == false)
         #expect(screen.isLocalNetworkCanvasURL(URL(string: "https://example.com/")!) == false)
-        #expect(screen.isLocalNetworkCanvasURL(URL(string: "http://8.8.8.8/")!) == false)
+
+        screen.trustedCanvasHostUrl = "https://gateway-host.tailnet.ts.net"
+        #expect(screen.isLocalNetworkCanvasURL(URL(string: "https://gateway-host.tailnet.ts.net/")!) == true)
+        #expect(screen.isLocalNetworkCanvasURL(URL(string: "https://other-device.tailnet.ts.net/")!) == false)
+
+        screen.trustedCanvasHostUrl = nil
+        #expect(screen.isLocalNetworkCanvasURL(URL(string: "https://gateway-host.tailnet.ts.net/")!) == false)
     }
 
     @Test func parseA2UIActionBodyAcceptsJSONString() throws {

@@ -17,6 +17,9 @@ final class ScreenController {
     /// Callback invoked when the user clicks an A2UI action (e.g. button) inside the canvas web UI.
     var onA2UIAction: (([String: Any]) -> Void)?
 
+    /// Canvas host URL advertised by the connected gateway; the only web origin allowed to send A2UI actions.
+    @ObservationIgnored var trustedCanvasHostUrl: String?
+
     private var debugStatusEnabled: Bool = false
     private var debugStatusTitle: String?
     private var debugStatusSubtitle: String?
@@ -301,6 +304,8 @@ final class ScreenController {
         return "null"
     }
 
+    /// True only for pages on the canvas host the connected gateway advertised (`trustedCanvasHostUrl`).
+    /// Other LAN, tailnet, or private-range pages are untrusted even though the canvas can load them.
     func isLocalNetworkCanvasURL(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
             return false
@@ -308,16 +313,28 @@ final class ScreenController {
         guard let host = url.host?.trimmingCharacters(in: .whitespacesAndNewlines), !host.isEmpty else {
             return false
         }
-        if host == "localhost" { return true }
-        if host.hasSuffix(".local") { return true }
-        if host.hasSuffix(".ts.net") { return true }
-        if host.hasSuffix(".tailscale.net") { return true }
-        // Allow MagicDNS / LAN hostnames like "peters-mac-studio-1".
-        if !host.contains("."), !host.contains(":") { return true }
-        if let ipv4 = Self.parseIPv4(host) {
-            return Self.isLocalNetworkIPv4(ipv4)
+        return OpenClawCanvasA2UIAction.isCanvasHostOrigin(
+            scheme: scheme,
+            host: host,
+            port: url.port,
+            canvasHostUrl: self.trustedCanvasHostUrl)
+    }
+
+    func isTrustedCanvasHostOrigin(_ origin: WKSecurityOrigin) -> Bool {
+        OpenClawCanvasA2UIAction.isCanvasHostOrigin(
+            scheme: origin.protocol,
+            host: origin.host,
+            port: origin.port,
+            canvasHostUrl: self.trustedCanvasHostUrl)
+    }
+
+    /// Whether a frame may drive the agent: the bundled scaffold, or the advertised canvas host's main frame.
+    func isTrustedCanvasFrame(_ frame: WKFrameInfo) -> Bool {
+        guard frame.isMainFrame, let url = frame.request.url else { return false }
+        if url.isFileURL {
+            return frame.securityOrigin.protocol == "file" && self.isTrustedCanvasUIURL(url)
         }
-        return false
+        return self.isTrustedCanvasHostOrigin(frame.securityOrigin) && self.isLocalNetworkCanvasURL(url)
     }
 
     private static func parseIPv4(_ host: String) -> (UInt8, UInt8, UInt8, UInt8)? {

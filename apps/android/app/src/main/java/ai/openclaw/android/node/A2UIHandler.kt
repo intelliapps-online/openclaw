@@ -13,12 +13,15 @@ class A2UIHandler(
   private val getNodeCanvasHostUrl: () -> String?,
   private val getOperatorCanvasHostUrl: () -> String?,
 ) {
-  fun resolveA2uiHostUrl(): String? {
+  fun resolveCanvasHostUrl(): String? {
     val nodeRaw = getNodeCanvasHostUrl()?.trim().orEmpty()
     val operatorRaw = getOperatorCanvasHostUrl()?.trim().orEmpty()
     val raw = if (nodeRaw.isNotBlank()) nodeRaw else operatorRaw
-    if (raw.isBlank()) return null
-    val base = raw.trimEnd('/')
+    return raw.ifBlank { null }
+  }
+
+  fun resolveA2uiHostUrl(): String? {
+    val base = resolveCanvasHostUrl()?.trimEnd('/') ?: return null
     return "${base}/__openclaw__/a2ui/?platform=android"
   }
 

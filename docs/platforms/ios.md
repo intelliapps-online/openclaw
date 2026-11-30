@@ -77,6 +77,7 @@ Notes:
 - The Gateway canvas host serves `/__openclaw__/canvas/` and `/__openclaw__/a2ui/`.
 - It is served from the Gateway HTTP server (same port as `gateway.port`, default `18789`).
 - The iOS node auto-navigates to A2UI on connect when a canvas host URL is advertised.
+- A2UI actions and `openclaw://` deep links are accepted only from the built-in scaffold and from the canvas host URL the Gateway advertised (same scheme, host, and port). Other pages can be displayed but cannot send actions to the agent.
 - Return to the built-in scaffold with `canvas.navigate` and `{"url":""}`.
 
 ### Canvas eval / snapshot

@@ -603,7 +603,13 @@ class NodeRuntime(context: Context) {
     nodeSession.disconnect()
   }
 
-  fun handleCanvasA2UIActionFromWebView(payloadJson: String) {
+  /**
+   * [sourceOrigin] and [isMainFrame] describe the frame that posted the message (from
+   * WebViewCompat's message listener), not the WebView's current URL.
+   */
+  fun handleCanvasA2UIActionFromWebView(payloadJson: String, sourceOrigin: String, isMainFrame: Boolean) {
+    if (!isMainFrame) return
+    if (!OpenClawCanvasA2UIAction.isCanvasHostOrigin(sourceOrigin, a2uiHandler.resolveCanvasHostUrl())) return
     scope.launch {
       val trimmed = payloadJson.trim()
       if (trimmed.isEmpty()) return@launch

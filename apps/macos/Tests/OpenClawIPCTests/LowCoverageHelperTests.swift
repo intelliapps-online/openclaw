@@ -191,7 +191,7 @@ struct LowCoverageHelperTests {
         #expect(injector._testFindInsertIndex(in: fallbackMenu) == 1)
     }
 
-    @Test @MainActor func canvasWindowHelperFunctions() {
+    @Test @MainActor func canvasWindowHelperFunctions() throws {
         #expect(CanvasWindowController._testSanitizeSessionKey("  main ") == "main")
         #expect(CanvasWindowController._testSanitizeSessionKey("bad/..") == "bad___")
         #expect(CanvasWindowController._testJSOptionalStringLiteral(nil) == "null")
@@ -208,8 +208,14 @@ struct LowCoverageHelperTests {
             #expect(CanvasWindowController._testIsLocalNetworkIPv4(parsed))
         }
 
-        let url = URL(string: "http://192.168.1.2")!
+        let url = try #require(URL(string: "http://192.168.1.2:18789/__openclaw__/a2ui/"))
+        let otherHost = try #require(URL(string: "http://192.168.1.3:18789/"))
+        #expect(!CanvasWindowController._testIsLocalNetworkCanvasURL(url))
+        CanvasA2UIActionMessageHandler.setTrustedCanvasHostUrl("http://192.168.1.2:18789")
         #expect(CanvasWindowController._testIsLocalNetworkCanvasURL(url))
+        #expect(!CanvasWindowController._testIsLocalNetworkCanvasURL(otherHost))
+        CanvasA2UIActionMessageHandler.setTrustedCanvasHostUrl(nil)
+        #expect(!CanvasWindowController._testIsLocalNetworkCanvasURL(url))
         #expect(CanvasWindowController._testParseIPv4("not-an-ip") == nil)
     }
 }

@@ -4,6 +4,31 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 object OpenClawCanvasA2UIAction {
+  /**
+   * Canvas actions are forwarded to the agent as prompts, so they are only accepted from the canvas
+   * host the gateway advertised (same scheme, host, and effective port). Being on a LAN, a tailnet,
+   * or a private address range does not make a page trusted.
+   */
+  fun isCanvasHostOrigin(sourceOrigin: String?, canvasHostUrl: String?): Boolean {
+    val expected = parseOrigin(canvasHostUrl) ?: return false
+    val actual = parseOrigin(sourceOrigin) ?: return false
+    return expected == actual
+  }
+
+  private data class CanvasOrigin(val scheme: String, val host: String, val port: Int)
+
+  private fun parseOrigin(raw: String?): CanvasOrigin? {
+    val trimmed = raw?.trim().orEmpty()
+    if (trimmed.isEmpty()) return null
+    val uri = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return null
+    val scheme = uri.scheme?.lowercase() ?: return null
+    if (scheme != "http" && scheme != "https") return null
+    val host = uri.host?.trim()?.lowercase()?.removePrefix("[")?.removeSuffix("]").orEmpty()
+    if (host.isEmpty()) return null
+    val port = if (uri.port > 0) uri.port else if (scheme == "https") 443 else 80
+    return CanvasOrigin(scheme = scheme, host = host, port = port)
+  }
+
   fun extractActionName(userAction: JsonObject): String? {
     val name =
       (userAction["name"] as? JsonPrimitive)
