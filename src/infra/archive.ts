@@ -1,13 +1,16 @@
-import { createWriteStream } from "node:fs";
+import { once } from "node:events";
+import { createReadStream, createWriteStream } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import zlib from "node:zlib";
 import JSZip from "jszip";
 import * as tar from "tar";
 import {
   resolveArchiveOutputPath,
   stripArchivePath,
+  stripTarEntryPath,
   validateArchiveEntryPath,
 } from "./archive-path.js";
 
@@ -294,12 +297,174 @@ function readTarEntryInfo(entry: unknown): TarEntryInfo {
   return { path: p, type: t, size: s };
 }
 
+// Tar framing beyond entry bodies: header block, body padding and pax/longname
+// metadata per entry, plus end-of-archive blocks, record padding and a global
+// pax header. Generous so real archives never reach the stream cap.
+const TAR_ENTRY_OVERHEAD_BYTES = 4 * 1024;
+const TAR_FIXED_OVERHEAD_BYTES = 2 * 1024 * 1024;
+// Same default node-tar applies when it decompresses archives itself.
+const TAR_MAX_DECOMPRESSION_RATIO = 1000;
+const ERROR_ARCHIVE_DECOMPRESSION_RATIO_EXCEEDS_LIMIT = "archive decompression ratio exceeds limit";
+
+function resolveMaxTarStreamBytes(limits: ResolvedArchiveExtractLimits): number {
+  return (
+    limits.maxExtractedBytes +
+    limits.maxEntries * TAR_ENTRY_OVERHEAD_BYTES +
+    TAR_FIXED_OVERHEAD_BYTES
+  );
+}
+
+function isGzipMagic(buf: Uint8Array): boolean {
+  return buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b;
+}
+
+async function readArchiveMagic(filePath: string): Promise<Buffer> {
+  const handle = await fs.open(filePath, "r");
+  try {
+    const buf = Buffer.alloc(2);
+    const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
+    return buf.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+}
+
+async function extractTar(params: {
+  archivePath: string;
+  destDir: string;
+  stripComponents?: number;
+  limits?: ArchiveExtractLimits;
+  signal: AbortSignal;
+}): Promise<void> {
+  const strip = Math.max(0, Math.floor(params.stripComponents ?? 0));
+  const limits = resolveExtractLimits(params.limits);
+  const maxStreamBytes = resolveMaxTarStreamBytes(limits);
+  let entryCount = 0;
+  const budget = createByteBudgetTracker(limits);
+
+  const unpack = new tar.Unpack({
+    cwd: params.destDir,
+    strip,
+    preservePaths: false,
+    strict: true,
+    // We decompress gzip ourselves under a hard byte cap; tar must not
+    // decompress anything on its own.
+    brotli: false,
+    zstd: false,
+    onReadEntry(entry) {
+      const info = readTarEntryInfo(entry);
+
+      try {
+        validateArchiveEntryPath(info.path);
+
+        // Charge every entry before deciding whether strip drops it: tar
+        // still decompresses the body of entries it does not write.
+        entryCount += 1;
+        assertArchiveEntryCountWithinLimit(entryCount, limits);
+        budget.addEntrySize(info.size);
+
+        const relPath = stripTarEntryPath(info.path, strip);
+        if (!relPath) {
+          return;
+        }
+        validateArchiveEntryPath(relPath);
+        resolveArchiveOutputPath({
+          rootDir: params.destDir,
+          relPath,
+          originalPath: info.path,
+        });
+
+        if (
+          info.type === "SymbolicLink" ||
+          info.type === "Link" ||
+          info.type === "BlockDevice" ||
+          info.type === "CharacterDevice" ||
+          info.type === "FIFO" ||
+          info.type === "Socket"
+        ) {
+          throw new Error(`tar entry is a link: ${info.path}`);
+        }
+      } catch (err) {
+        unpack.abort(err instanceof Error ? err : new Error(String(err)));
+      }
+    },
+  });
+
+  let closed = false;
+  const finished = new Promise<void>((resolve, reject) => {
+    unpack.on("error", reject);
+    unpack.on("close", () => {
+      closed = true;
+      resolve();
+    });
+  });
+  finished.catch(() => undefined);
+
+  // tar buffers (and repeatedly re-concatenates) anything written after the
+  // end-of-archive marker, so stop feeding it as soon as it reports EOF.
+  // With backpressure honored, "eof" always fires before the next "drain".
+  let sawEof = false;
+  unpack.on("eof", () => {
+    sawEof = true;
+  });
+
+  const gzipped = isGzipMagic(await readArchiveMagic(params.archivePath));
+  const source = createReadStream(params.archivePath);
+  const gunzip = gzipped ? zlib.createGunzip() : undefined;
+  if (gunzip) {
+    source.on("error", (err) => gunzip.destroy(err));
+    source.pipe(gunzip);
+  }
+  const input: Readable = gunzip ?? source;
+
+  let streamBytes = 0;
+  try {
+    for await (const chunk of input) {
+      if (sawEof || closed) {
+        break;
+      }
+      params.signal.throwIfAborted();
+      const buf = chunk as Buffer;
+      if (streamBytes === 0 && gzipped && isGzipMagic(buf)) {
+        throw new Error("tar archive uses nested compression");
+      }
+      streamBytes += buf.byteLength;
+      if (streamBytes > maxStreamBytes) {
+        throw new Error(ERROR_ARCHIVE_EXTRACTED_SIZE_EXCEEDS_LIMIT);
+      }
+      if (gzipped && streamBytes > source.bytesRead * TAR_MAX_DECOMPRESSION_RATIO) {
+        throw new Error(ERROR_ARCHIVE_DECOMPRESSION_RATIO_EXCEEDS_LIMIT);
+      }
+      if (!unpack.write(buf)) {
+        await Promise.race([once(unpack, "drain", { signal: params.signal }), finished]);
+      }
+    }
+    params.signal.throwIfAborted();
+    if (!closed) {
+      unpack.end();
+    }
+    await finished;
+  } catch (err) {
+    const error = err instanceof Error ? err : new Error(String(err));
+    if (!closed) {
+      unpack.abort(error);
+    }
+    // Surface tar's own failure (e.g. a budget abort) over a follow-on error.
+    await finished;
+    throw error;
+  } finally {
+    source.destroy();
+    gunzip?.destroy();
+  }
+}
+
 export async function extractArchive(params: {
   archivePath: string;
   destDir: string;
   timeoutMs: number;
   kind?: ArchiveKind;
   stripComponents?: number;
+  /** Gzip is detected from the archive header; kept for caller compatibility. */
   tarGzip?: boolean;
   limits?: ArchiveExtractLimits;
   logger?: ArchiveLogger;
@@ -311,61 +476,23 @@ export async function extractArchive(params: {
 
   const label = kind === "zip" ? "extract zip" : "extract tar";
   if (kind === "tar") {
-    const strip = Math.max(0, Math.floor(params.stripComponents ?? 0));
-    const limits = resolveExtractLimits(params.limits);
-    let entryCount = 0;
-    const budget = createByteBudgetTracker(limits);
-    await withTimeout(
-      tar.x({
-        file: params.archivePath,
-        cwd: params.destDir,
-        strip,
-        gzip: params.tarGzip,
-        preservePaths: false,
-        strict: true,
-        onReadEntry(entry) {
-          const info = readTarEntryInfo(entry);
-
-          try {
-            validateArchiveEntryPath(info.path);
-
-            const relPath = stripArchivePath(info.path, strip);
-            if (!relPath) {
-              return;
-            }
-            validateArchiveEntryPath(relPath);
-            resolveArchiveOutputPath({
-              rootDir: params.destDir,
-              relPath,
-              originalPath: info.path,
-            });
-
-            if (
-              info.type === "SymbolicLink" ||
-              info.type === "Link" ||
-              info.type === "BlockDevice" ||
-              info.type === "CharacterDevice" ||
-              info.type === "FIFO" ||
-              info.type === "Socket"
-            ) {
-              throw new Error(`tar entry is a link: ${info.path}`);
-            }
-
-            entryCount += 1;
-            assertArchiveEntryCountWithinLimit(entryCount, limits);
-            budget.addEntrySize(info.size);
-          } catch (err) {
-            const error = err instanceof Error ? err : new Error(String(err));
-            // Node's EventEmitter calls listeners with `this` bound to the
-            // emitter (tar.Unpack), which exposes Parser.abort().
-            const emitter = this as unknown as { abort?: (error: Error) => void };
-            emitter.abort?.(error);
-          }
-        },
-      }),
-      params.timeoutMs,
-      label,
-    );
+    const controller = new AbortController();
+    try {
+      await withTimeout(
+        extractTar({
+          archivePath: params.archivePath,
+          destDir: params.destDir,
+          stripComponents: params.stripComponents,
+          limits: params.limits,
+          signal: controller.signal,
+        }),
+        params.timeoutMs,
+        label,
+      );
+    } finally {
+      // Stop feeding tar once the caller has given up (timeout or failure).
+      controller.abort();
+    }
     return;
   }
 
