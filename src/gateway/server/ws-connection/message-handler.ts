@@ -822,6 +822,7 @@ export function attachGatewayWsMessageHandler(params: {
           connId,
           presenceKey,
           clientIp: reportedClientIp,
+          canvasHostUrl,
         };
         setClient(nextClient);
         setHandshakeState("connected");
