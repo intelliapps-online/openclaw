@@ -326,6 +326,9 @@ private fun CanvasView(viewModel: MainViewModel, modifier: Modifier = Modifier) 
         settings.javaScriptEnabled = true
         // Some embedded web UIs (incl. the "background website") use localStorage/sessionStorage.
         settings.domStorageEnabled = true
+        // The bundled scaffold loads from file:///android_asset/, which WebView allows regardless.
+        settings.allowFileAccess = false
+        settings.allowContentAccess = false
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
           WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, false)
@@ -341,6 +344,18 @@ private fun CanvasView(viewModel: MainViewModel, modifier: Modifier = Modifier) 
         isHorizontalScrollBarEnabled = true
         webViewClient =
           object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+              view: WebView,
+              request: WebResourceRequest,
+            ): Boolean {
+              if (!request.isForMainFrame) return false
+              val allowed = viewModel.canvas.allowsNavigation(request.url.toString())
+              if (!allowed && isDebuggable) {
+                Log.w("OpenClawWebView", "blocked canvas navigation: ${request.url}")
+              }
+              return !allowed
+            }
+
             override fun onReceivedError(
               view: WebView,
               request: WebResourceRequest,
