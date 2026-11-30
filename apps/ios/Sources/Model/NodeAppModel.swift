@@ -118,6 +118,8 @@ final class NodeAppModel {
     var cameraHUDKind: CameraHUDKind?
     var cameraFlashNonce: Int = 0
     var screenRecordActive: Bool = false
+    var pendingCanvasReadPrompt: CanvasReadPrompt?
+    @ObservationIgnored var canvasReadPromptContinuation: CheckedContinuation<Bool, Never>?
 
     init(
         screen: ScreenController = ScreenController(),
@@ -825,8 +827,8 @@ final class NodeAppModel {
             let url = params.url?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if url.isEmpty {
                 self.screen.showDefaultCanvas()
-            } else {
-                self.screen.navigate(to: url)
+            } else if !(await self.navigateCanvas(to: url)) {
+                return Self.canvasURLBlockedResponse(req, url: url)
             }
             return BridgeInvokeResponse(id: req.id, ok: true)
         case OpenClawCanvasCommand.hide.rawValue:
@@ -834,14 +836,18 @@ final class NodeAppModel {
             return BridgeInvokeResponse(id: req.id, ok: true)
         case OpenClawCanvasCommand.navigate.rawValue:
             let params = try Self.decodeParams(OpenClawCanvasNavigateParams.self, from: req.paramsJSON)
-            self.screen.navigate(to: params.url)
+            guard await self.navigateCanvas(to: params.url) else {
+                return Self.canvasURLBlockedResponse(req, url: params.url)
+            }
             return BridgeInvokeResponse(id: req.id, ok: true)
         case OpenClawCanvasCommand.evalJS.rawValue:
             let params = try Self.decodeParams(OpenClawCanvasEvalParams.self, from: req.paramsJSON)
-            let result = try await self.screen.eval(javaScript: params.javaScript)
+            let document = try await self.authorizeCanvasRead(action: .evalJS)
+            let result = try await self.screen.eval(javaScript: params.javaScript, authorizedFor: document)
             let payload = try Self.encodePayload(["result": result])
             return BridgeInvokeResponse(id: req.id, ok: true, payloadJSON: payload)
         case OpenClawCanvasCommand.snapshot.rawValue:
+            let document = try await self.authorizeCanvasRead(action: .snapshot)
             let params = try? Self.decodeParams(OpenClawCanvasSnapshotParams.self, from: req.paramsJSON)
             let format = params?.format ?? .jpeg
             let maxWidth: CGFloat? = {
@@ -856,7 +862,8 @@ final class NodeAppModel {
             let base64 = try await self.screen.snapshotBase64(
                 maxWidth: maxWidth,
                 format: format,
-                quality: params?.quality)
+                quality: params?.quality,
+                authorizedFor: document)
             let payload = try Self.encodePayload([
                 "format": format == .jpeg ? "jpeg" : "png",
                 "base64": base64,

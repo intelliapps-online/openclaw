@@ -17,6 +17,7 @@ export type NodeSession = {
   commands: string[];
   permissions?: Record<string, boolean>;
   pathEnv?: string;
+  canvasHostUrl?: string;
   connectedAtMs: number;
 };
 
@@ -71,6 +72,7 @@ export class NodeRegistry {
       commands,
       permissions,
       pathEnv,
+      canvasHostUrl: client.canvasHostUrl,
       connectedAtMs: Date.now(),
     };
     this.nodesById.set(nodeId, session);

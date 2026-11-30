@@ -1,4 +1,5 @@
 import type { ExecApprovalManager } from "./exec-approval-manager.js";
+import { sanitizeCanvasUrlParamsForForwarding } from "./node-invoke-canvas-url.js";
 import { sanitizeSystemRunParamsForForwarding } from "./node-invoke-system-run-approval.js";
 import type { GatewayClient } from "./server-methods/types.js";
 
@@ -7,6 +8,7 @@ export function sanitizeNodeInvokeParamsForForwarding(opts: {
   rawParams: unknown;
   client: GatewayClient | null;
   execApprovalManager?: ExecApprovalManager;
+  nodeCanvasHostUrl?: string;
 }):
   | { ok: true; params: unknown }
   | { ok: false; message: string; details?: Record<string, unknown> } {
@@ -17,5 +19,9 @@ export function sanitizeNodeInvokeParamsForForwarding(opts: {
       execApprovalManager: opts.execApprovalManager,
     });
   }
-  return { ok: true, params: opts.rawParams };
+  return sanitizeCanvasUrlParamsForForwarding({
+    command: opts.command,
+    rawParams: opts.rawParams,
+    canvasHostUrl: opts.nodeCanvasHostUrl,
+  });
 }

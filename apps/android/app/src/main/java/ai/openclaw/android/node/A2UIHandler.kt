@@ -14,12 +14,18 @@ class A2UIHandler(
   private val getOperatorCanvasHostUrl: () -> String?,
 ) {
   fun resolveA2uiHostUrl(): String? {
+    val base = refreshTrustedCanvasHost() ?: return null
+    return "${base}/__openclaw__/a2ui/?platform=android"
+  }
+
+  /** Trusts the canvas host the connected gateway advertises and returns it. */
+  fun refreshTrustedCanvasHost(): String? {
     val nodeRaw = getNodeCanvasHostUrl()?.trim().orEmpty()
     val operatorRaw = getOperatorCanvasHostUrl()?.trim().orEmpty()
     val raw = if (nodeRaw.isNotBlank()) nodeRaw else operatorRaw
-    if (raw.isBlank()) return null
-    val base = raw.trimEnd('/')
-    return "${base}/__openclaw__/a2ui/?platform=android"
+    val base = raw.trimEnd('/').takeIf { it.isNotBlank() }
+    canvas.setTrustedCanvasHost(base)
+    return base
   }
 
   suspend fun ensureA2uiReady(a2uiUrl: String): Boolean {

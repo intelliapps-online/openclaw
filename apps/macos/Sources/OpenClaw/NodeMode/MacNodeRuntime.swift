@@ -91,6 +91,7 @@ actor MacNodeRuntime {
                 CanvasPlacement(x: $0.x, y: $0.y, width: $0.width, height: $0.height)
             }
             let sessionKey = self.mainSessionKey
+            try await CanvasManager.shared.validateAgentTarget(url)
             try await MainActor.run {
                 _ = try CanvasManager.shared.showDetailed(
                     sessionKey: sessionKey,
@@ -107,6 +108,7 @@ actor MacNodeRuntime {
         case OpenClawCanvasCommand.navigate.rawValue:
             let params = try Self.decodeParams(OpenClawCanvasNavigateParams.self, from: req.paramsJSON)
             let sessionKey = self.mainSessionKey
+            try await CanvasManager.shared.validateAgentTarget(params.url)
             try await MainActor.run {
                 _ = try CanvasManager.shared.show(sessionKey: sessionKey, path: params.url)
             }
@@ -114,9 +116,13 @@ actor MacNodeRuntime {
         case OpenClawCanvasCommand.evalJS.rawValue:
             let params = try Self.decodeParams(OpenClawCanvasEvalParams.self, from: req.paramsJSON)
             let sessionKey = self.mainSessionKey
+            let authorization = try await CanvasManager.shared.authorizeAgentRead(
+                sessionKey: sessionKey,
+                action: .evalJS)
             let result = try await CanvasManager.shared.eval(
                 sessionKey: sessionKey,
-                javaScript: params.javaScript)
+                javaScript: params.javaScript,
+                authorization: authorization)
             let payload = try Self.encodePayload(["result": result] as [String: String])
             return BridgeInvokeResponse(id: req.id, ok: true, payloadJSON: payload)
         case OpenClawCanvasCommand.snapshot.rawValue:
@@ -132,7 +138,13 @@ actor MacNodeRuntime {
             let quality = params?.quality ?? 0.9
 
             let sessionKey = self.mainSessionKey
-            let path = try await CanvasManager.shared.snapshot(sessionKey: sessionKey, outPath: nil)
+            let authorization = try await CanvasManager.shared.authorizeAgentRead(
+                sessionKey: sessionKey,
+                action: .snapshot)
+            let path = try await CanvasManager.shared.snapshot(
+                sessionKey: sessionKey,
+                outPath: nil,
+                authorization: authorization)
             defer { try? FileManager().removeItem(atPath: path) }
             let data = try Data(contentsOf: URL(fileURLWithPath: path))
             guard let image = NSImage(data: data) else {
@@ -397,6 +409,7 @@ actor MacNodeRuntime {
             ])
         }
         let sessionKey = self.mainSessionKey
+        await CanvasManager.shared.refreshTrustedCanvasHost()
         _ = try await MainActor.run {
             try CanvasManager.shared.show(sessionKey: sessionKey, path: a2uiUrl)
         }

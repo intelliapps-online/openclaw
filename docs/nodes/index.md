@@ -174,8 +174,20 @@ openclaw nodes canvas eval --node <idOrNameOrIp> --js "document.title"
 
 Notes:
 
-- `canvas present` accepts URLs or local file paths (`--target`), plus optional `--x/--y/--width/--height` for positioning.
+- `canvas present` accepts a URL or a canvas-relative path (`--target`), plus optional `--x/--y/--width/--height` for positioning.
 - `canvas eval` accepts inline JS (`--js`) or a positional arg.
+
+### Canvas URL policy
+
+Canvas pages can be read back into the agent session (`canvas.eval`, `canvas.snapshot`), so the Gateway and the nodes only load:
+
+- public `http(s)` hosts,
+- the Gateway canvas host the node was given (`/__openclaw__/canvas/` and `/__openclaw__/a2ui/` on the same scheme, host, and port),
+- canvas-relative paths and the built-in scaffold.
+
+`file://` URLs, absolute file paths, embedded credentials, and private, loopback, link-local, or local-network hosts (for example `192.168.x.x`, `10.x.x.x`, `localhost`, `*.local`, `*.ts.net`, or single-label names) are refused with `CANVAS_URL_BLOCKED`. Page links, scripts, and redirects that try to reach those hosts are blocked on the node too.
+
+`canvas.eval` and `canvas.snapshot` on any page other than the built-in canvas or the Gateway canvas host ask for confirmation on the device first (once per page load). Declined or unanswered requests fail with `CANVAS_READ_DENIED`.
 
 ### A2UI (Canvas)
 

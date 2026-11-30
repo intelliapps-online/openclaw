@@ -328,6 +328,7 @@ class NodeRuntime(context: Context) {
 
   private fun showLocalCanvasOnDisconnect() {
     lastAutoA2uiUrl = null
+    canvas.setTrustedCanvasHost(null)
     canvas.navigate("")
   }
 

@@ -61,7 +61,7 @@ openclaw nodes canvas snapshot --node <id>
 
 Notes:
 
-- `canvas.navigate` accepts **local canvas paths**, `http(s)` URLs, and `file://` URLs.
+- `canvas.navigate` accepts **local canvas paths**, public `http(s)` URLs, and the Gateway canvas host. `file://` URLs, absolute file paths, and private-network hosts are refused (see [Canvas URL policy](/nodes#canvas-url-policy)).
 - If you pass `"/"`, the Canvas shows the local scaffold or `index.html`.
 
 ## A2UI in Canvas

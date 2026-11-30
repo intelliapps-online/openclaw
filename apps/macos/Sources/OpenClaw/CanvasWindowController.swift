@@ -20,6 +20,15 @@ final class CanvasWindowController: NSWindowController, WKNavigationDelegate, NS
     private var debugStatusEnabled = false
     private var debugStatusTitle: String?
     private var debugStatusSubtitle: String?
+    /// Gateway canvas host; its canvas and A2UI pages are the only private-network pages allowed.
+    var trustedCanvasHostURL: URL?
+    var committedURL: URL?
+    var committedDocumentHasUntrustedFrames = false
+    var documentGeneration = 0
+    var approvedReadDocument: CanvasDocument?
+    var guardedHostKey: String?
+    var networkGuardTask: Task<Bool, Never>?
+    var networkGuardTaskKey: String?
 
     var onVisibilityChanged: ((Bool) -> Void)?
 
@@ -226,32 +235,26 @@ final class CanvasWindowController: NSWindowController, WKNavigationDelegate, NS
 
     func load(target: String) {
         let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.currentTarget = trimmed
 
-        if let url = URL(string: trimmed), let scheme = url.scheme?.lowercased() {
-            if scheme == "https" || scheme == "http" {
-                canvasWindowLogger.debug("canvas load url \(url.absoluteString, privacy: .public)")
+        if let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(),
+           !CanvasScheme.allSchemes.contains(scheme)
+        {
+            // Only http(s) pages allowed by the canvas URL policy load; file URLs and private hosts
+            // (other than the gateway canvas host) never do.
+            guard scheme == "https" || scheme == "http", !self.canvasVerdict(for: url).isBlocked else {
+                canvasWindowLogger.debug("canvas load blocked \(url.absoluteString, privacy: .public)")
+                return
+            }
+            self.currentTarget = trimmed
+            canvasWindowLogger.debug("canvas load url \(url.absoluteString, privacy: .public)")
+            // Remote pages only load once the private-network content rules are installed.
+            Task { @MainActor [weak self] in
+                guard let self, await self.prepareNetworkGuard(), self.currentTarget == trimmed else { return }
                 self.webView.load(URLRequest(url: url))
-                return
             }
-            if scheme == "file" {
-                canvasWindowLogger.debug("canvas load file \(url.absoluteString, privacy: .public)")
-                self.loadFile(url)
-                return
-            }
+            return
         }
-
-        // Convenience: absolute file paths resolve as local files when they exist.
-        // (Avoid treating Canvas routes like "/" as filesystem paths.)
-        if trimmed.hasPrefix("/") {
-            var isDir: ObjCBool = false
-            if FileManager().fileExists(atPath: trimmed, isDirectory: &isDir), !isDir.boolValue {
-                let url = URL(fileURLWithPath: trimmed)
-                canvasWindowLogger.debug("canvas load file \(url.absoluteString, privacy: .public)")
-                self.loadFile(url)
-                return
-            }
-        }
+        self.currentTarget = trimmed
 
         guard let url = CanvasScheme.makeURL(
             session: CanvasWindowController.sanitizeSessionKey(self.sessionKey),
@@ -293,12 +296,6 @@ final class CanvasWindowController: NSWindowController, WKNavigationDelegate, NS
         })();
         """
         self.webView.evaluateJavaScript(js) { _, _ in }
-    }
-
-    private func loadFile(_ url: URL) {
-        let fileURL = url.isFileURL ? url : URL(fileURLWithPath: url.path)
-        let accessDir = fileURL.deletingLastPathComponent()
-        self.webView.loadFileURL(fileURL, allowingReadAccessTo: accessDir)
     }
 
     func eval(javaScript: String) async throws -> String {

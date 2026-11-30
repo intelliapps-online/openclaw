@@ -12,6 +12,7 @@ final class CanvasManager {
 
     private var panelController: CanvasWindowController?
     private var panelSessionKey: String?
+    private var trustedCanvasHostURL: URL?
     private var lastAutoA2UIUrl: String?
     private var gatewayWatchTask: Task<Void, Never>?
 
@@ -95,6 +96,7 @@ final class CanvasManager {
         }
         self.panelController = controller
         self.panelSessionKey = session
+        controller.setTrustedCanvasHostURL(self.trustedCanvasHostURL)
         controller.applyPreferredPlacement(placement)
 
         // New session: default to "/" so the user sees either the welcome page or `index.html`.
@@ -129,6 +131,161 @@ final class CanvasManager {
         return try await controller.eval(javaScript: javaScript)
     }
 
+    // MARK: - Agent canvas targets and reads
+
+    struct AgentReadAuthorization: Sendable {
+        enum Action: Sendable {
+            case evalJS
+            case snapshot
+        }
+
+        let controller: ObjectIdentifier
+        let document: CanvasWindowController.CanvasDocument
+    }
+
+    /// Trusts only the canvas host the connected gateway advertises.
+    func refreshTrustedCanvasHost() async {
+        let raw = await GatewayConnection.shared.canvasHostUrl()
+        self.applyTrustedCanvasHost(raw: raw)
+    }
+
+    private func applyTrustedCanvasHost(raw: String?) {
+        let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let url = trimmed.isEmpty ? nil : URL(string: trimmed)
+        self.trustedCanvasHostURL = url
+        self.panelController?.setTrustedCanvasHostURL(url)
+    }
+
+    /// Refuses agent targets the canvas must not load: file URLs and paths, non-http(s) schemes,
+    /// and private-network hosts other than the gateway canvas host.
+    func validateAgentTarget(_ target: String?) async throws {
+        let trimmed = target?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !trimmed.isEmpty, trimmed != "/" else { return }
+        await self.refreshTrustedCanvasHost()
+        let reason: String?
+        if let url = URL(string: trimmed), let scheme = url.scheme?.lowercased() {
+            if CanvasScheme.allSchemes.contains(scheme) {
+                reason = nil
+            } else if case let .blocked(blocked) = OpenClawCanvasURLPolicy.evaluate(
+                url,
+                canvasHostURL: self.trustedCanvasHostURL)
+            {
+                reason = blocked
+            } else {
+                reason = nil
+            }
+        } else if trimmed.hasPrefix("/") || trimmed.hasPrefix("~") || trimmed.contains("\\") {
+            reason = "absolute file paths are not allowed; use a canvas-relative path"
+        } else {
+            reason = nil
+        }
+        if let reason {
+            throw NSError(domain: "Canvas", code: 41, userInfo: [
+                NSLocalizedDescriptionKey: "CANVAS_URL_BLOCKED: \(reason)",
+            ])
+        }
+    }
+
+    /// Bundled canvas pages and the gateway canvas host are readable; any other page needs the user's
+    /// confirmation, scoped to that exact document.
+    func authorizeAgentRead(
+        sessionKey: String,
+        action: AgentReadAuthorization.Action) async throws -> AgentReadAuthorization
+    {
+        await self.refreshTrustedCanvasHost()
+        _ = try self.show(sessionKey: sessionKey, path: nil)
+        guard let controller = self.panelController else {
+            throw NSError(domain: "Canvas", code: 21, userInfo: [NSLocalizedDescriptionKey: "canvas not available"])
+        }
+        guard await controller.prepareNetworkGuard(), self.panelController === controller else {
+            throw Self.agentReadError("CANVAS_UNAVAILABLE: canvas network guard is not ready")
+        }
+        let document = controller.currentDocument()
+        let authorization = AgentReadAuthorization(controller: ObjectIdentifier(controller), document: document)
+        switch document.verdict {
+        case .trustedCanvas:
+            return authorization
+        case let .blocked(reason):
+            throw Self.agentReadError("CANVAS_READ_BLOCKED: \(reason)")
+        case .publicWeb:
+            if controller.isReadApproved(for: document) {
+                return authorization
+            }
+            let origin = Self.originLabel(document.displayURL)
+            guard Self.confirmAgentRead(origin: origin, action: action) else {
+                throw Self.agentReadError("CANVAS_READ_DENIED: the user did not allow reading \(origin)")
+            }
+            guard self.panelController === controller, controller.currentDocument() == document else {
+                throw Self.agentReadError("CANVAS_PAGE_CHANGED: canvas page changed while waiting for approval")
+            }
+            controller.approveReads(for: document)
+            return authorization
+        }
+    }
+
+    func eval(
+        sessionKey: String,
+        javaScript: String,
+        authorization: AgentReadAuthorization) async throws -> String
+    {
+        let controller = try self.authorizedController(sessionKey: sessionKey, authorization: authorization)
+        return try await controller.eval(javaScript: javaScript, authorizedFor: authorization.document)
+    }
+
+    func snapshot(
+        sessionKey: String,
+        outPath: String?,
+        authorization: AgentReadAuthorization) async throws -> String
+    {
+        let controller = try self.authorizedController(sessionKey: sessionKey, authorization: authorization)
+        return try await controller.snapshot(to: outPath, authorizedFor: authorization.document)
+    }
+
+    private func authorizedController(
+        sessionKey: String,
+        authorization: AgentReadAuthorization) throws -> CanvasWindowController
+    {
+        let session = sessionKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let controller = self.panelController,
+              self.panelSessionKey == session,
+              ObjectIdentifier(controller) == authorization.controller
+        else {
+            throw Self.agentReadError("CANVAS_PAGE_CHANGED: canvas changed during the request")
+        }
+        return controller
+    }
+
+    private static func confirmAgentRead(origin: String, action: AgentReadAuthorization.Action) -> Bool {
+        let verb = switch action {
+        case .evalJS: "run JavaScript on and read"
+        case .snapshot: "take a screenshot of"
+        }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Allow the agent to read this canvas page?"
+        alert.informativeText = """
+        The agent wants to \(verb) the canvas page at:
+        \(origin)
+
+        Pages on your local network can expose private information. Only allow this if you asked for it.
+        """
+        alert.addButton(withTitle: "Don't Allow")
+        alert.addButton(withTitle: "Allow")
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    private static func originLabel(_ url: URL?) -> String {
+        guard let url else { return "the current canvas page" }
+        guard let scheme = url.scheme, let host = url.host else { return url.absoluteString }
+        let port = url.port.map { ":\($0)" } ?? ""
+        return "\(scheme)://\(host)\(port)"
+    }
+
+    private static func agentReadError(_ message: String) -> NSError {
+        NSError(domain: "Canvas", code: 42, userInfo: [NSLocalizedDescriptionKey: message])
+    }
+
     func snapshot(sessionKey: String, outPath: String?) async throws -> String {
         _ = try self.show(sessionKey: sessionKey, path: nil)
         guard let controller = self.panelController else {
@@ -158,6 +315,7 @@ final class CanvasManager {
         } else {
             Self.logger.debug("canvas host url snapshot=\(raw, privacy: .public)")
         }
+        self.applyTrustedCanvasHost(raw: raw)
         let a2uiUrl = Self.resolveA2UIHostUrl(from: raw)
         if a2uiUrl == nil, !raw.isEmpty {
             Self.logger.debug("canvas host url invalid; cannot resolve A2UI")
@@ -196,6 +354,7 @@ final class CanvasManager {
 
     private func resolveA2UIHostUrl() async -> String? {
         let raw = await GatewayConnection.shared.canvasHostUrl()
+        self.applyTrustedCanvasHost(raw: raw)
         return Self.resolveA2UIHostUrl(from: raw)
     }
 

@@ -510,6 +510,7 @@ export const nodeHandlers: GatewayRequestHandlers = {
         rawParams: p.params,
         client,
         execApprovalManager: context.execApprovalManager,
+        nodeCanvasHostUrl: nodeSession.canvasHostUrl,
       });
       if (!forwardedParams.ok) {
         respond(

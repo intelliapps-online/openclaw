@@ -15,6 +15,7 @@ Docs: https://docs.openclaw.ai
 
 ### Fixes
 
+- Security/Canvas: refuse `file://`, absolute-path, credentialed, and private/loopback/link-local/local-network canvas targets (except the Gateway canvas host) in the Gateway and in the iOS, Android, and macOS nodes, block page- and script-driven navigations and subresource requests to those hosts on the nodes, and ask for on-device confirmation before `canvas.eval`/`canvas.snapshot` read any page other than the built-in canvas or the Gateway canvas host.
 - Gateway/Hooks: run BOOT.md startup checks per configured agent scope, including per-agent session-key resolution, startup-hook regression coverage, and non-success boot outcome logging for diagnosability. (#20569) thanks @mcaxtr.
 - Telegram: unify message-like inbound handling so `message` and `channel_post` share the same dedupe/access/media pipeline and remain behaviorally consistent. (#20591) Thanks @obviyus.
 - Heartbeat/Cron: skip interval heartbeats when `HEARTBEAT.md` is missing or empty and no tagged cron events are queued, while preserving cron-event fallback for queued tagged reminders. (#20461) thanks @vikpos.

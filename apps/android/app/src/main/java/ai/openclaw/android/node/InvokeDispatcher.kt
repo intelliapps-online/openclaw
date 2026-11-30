@@ -55,17 +55,19 @@ class InvokeDispatcher(
 
     return when (command) {
       // Canvas commands
-      OpenClawCanvasCommand.Present.rawValue -> {
+      OpenClawCanvasCommand.Present.rawValue, OpenClawCanvasCommand.Navigate.rawValue -> {
         val url = CanvasController.parseNavigateUrl(paramsJson)
-        canvas.navigate(url)
+        a2uiHandler.refreshTrustedCanvasHost()
+        if (!canvas.navigate(url)) {
+          val reason = (canvas.verdict(url) as? CanvasUrlPolicy.Verdict.Blocked)?.reason ?: "not allowed"
+          return GatewaySession.InvokeResult.error(
+            code = "CANVAS_URL_BLOCKED",
+            message = "CANVAS_URL_BLOCKED: $reason",
+          )
+        }
         GatewaySession.InvokeResult.ok(null)
       }
       OpenClawCanvasCommand.Hide.rawValue -> GatewaySession.InvokeResult.ok(null)
-      OpenClawCanvasCommand.Navigate.rawValue -> {
-        val url = CanvasController.parseNavigateUrl(paramsJson)
-        canvas.navigate(url)
-        GatewaySession.InvokeResult.ok(null)
-      }
       OpenClawCanvasCommand.Eval.rawValue -> {
         val js =
           CanvasController.parseEvalJs(paramsJson)
@@ -75,7 +77,11 @@ class InvokeDispatcher(
             )
         val result =
           try {
-            canvas.eval(js)
+            a2uiHandler.refreshTrustedCanvasHost()
+            val document = canvas.authorizeAgentRead(CanvasController.ReadAction.Eval)
+            canvas.eval(js, authorizedFor = document)
+          } catch (err: CanvasController.CanvasReadException) {
+            return GatewaySession.InvokeResult.error(code = err.code, message = err.message ?: err.code)
           } catch (err: Throwable) {
             return GatewaySession.InvokeResult.error(
               code = "NODE_BACKGROUND_UNAVAILABLE",
@@ -88,11 +94,16 @@ class InvokeDispatcher(
         val snapshotParams = CanvasController.parseSnapshotParams(paramsJson)
         val base64 =
           try {
+            a2uiHandler.refreshTrustedCanvasHost()
+            val document = canvas.authorizeAgentRead(CanvasController.ReadAction.Snapshot)
             canvas.snapshotBase64(
               format = snapshotParams.format,
               quality = snapshotParams.quality,
               maxWidth = snapshotParams.maxWidth,
+              authorizedFor = document,
             )
+          } catch (err: CanvasController.CanvasReadException) {
+            return GatewaySession.InvokeResult.error(code = err.code, message = err.message ?: err.code)
           } catch (err: Throwable) {
             return GatewaySession.InvokeResult.error(
               code = "NODE_BACKGROUND_UNAVAILABLE",

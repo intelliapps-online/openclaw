@@ -18,6 +18,8 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import ai.openclaw.android.BuildConfig
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
 
 class CanvasController {
@@ -26,13 +28,39 @@ class CanvasController {
     Jpeg("jpeg"),
   }
 
+  enum class ReadAction {
+    Eval,
+    Snapshot,
+  }
+
+  /** Asks the user on this device whether the agent may read a non-canvas page. */
+  interface ReadConfirmer {
+    suspend fun confirm(origin: String, action: ReadAction): Boolean
+  }
+
+  /** Identity of the page an agent read is authorized against. */
+  data class CanvasDocument(
+    val generation: Int,
+    val committedUrl: String?,
+    val visibleUrl: String?,
+    val verdict: CanvasUrlPolicy.Verdict,
+  )
+
+  class CanvasReadException(val code: String, message: String) : Exception(message)
+
   @Volatile private var webView: WebView? = null
   @Volatile private var url: String? = null
   @Volatile private var debugStatusEnabled: Boolean = false
   @Volatile private var debugStatusTitle: String? = null
   @Volatile private var debugStatusSubtitle: String? = null
+  @Volatile private var trustedCanvasHostUrl: String? = null
+  @Volatile private var committedUrl: String? = null
+  @Volatile private var readConfirmer: ReadConfirmer? = null
+  @Volatile private var approvedReadDocument: CanvasDocument? = null
+  private val documentGeneration = AtomicInteger(0)
+  private val committedDocumentHasUntrustedFrames = AtomicBoolean(false)
 
-  private val scaffoldAssetUrl = "file:///android_asset/CanvasScaffold/scaffold.html"
+  private val scaffoldAssetUrl = CanvasUrlPolicy.SCAFFOLD_URL
 
   private fun clampJpegQuality(quality: Double?): Int {
     val q = (quality ?: 0.82).coerceIn(0.1, 1.0)
@@ -45,10 +73,72 @@ class CanvasController {
     applyDebugStatus()
   }
 
-  fun navigate(url: String) {
+  /**
+   * Loads [url] if the canvas URL policy allows it. Refused targets leave the current page untouched
+   * and return false.
+   */
+  fun navigate(url: String): Boolean {
     val trimmed = url.trim()
-    this.url = if (trimmed.isBlank() || trimmed == "/") null else trimmed
+    if (trimmed.isBlank() || trimmed == "/") {
+      this.url = null
+      reload()
+      return true
+    }
+    if (verdict(trimmed) is CanvasUrlPolicy.Verdict.Blocked) return false
+    this.url = trimmed
     reload()
+    return true
+  }
+
+  /** Trusts only the canvas host the connected gateway advertises. */
+  fun setTrustedCanvasHost(url: String?) {
+    trustedCanvasHostUrl = url?.trim()?.takeIf { it.isNotEmpty() }
+  }
+
+  fun attachReadConfirmer(confirmer: ReadConfirmer?) {
+    readConfirmer = confirmer
+  }
+
+  fun verdict(url: String): CanvasUrlPolicy.Verdict = CanvasUrlPolicy.evaluate(url, trustedCanvasHostUrl)
+
+  /** WebViewClient.shouldOverrideUrlLoading: page links, script navigations, and redirects. */
+  fun shouldBlockNavigation(url: String): Boolean = verdict(url) is CanvasUrlPolicy.Verdict.Blocked
+
+  /**
+   * WebViewClient.shouldInterceptRequest (called off the main thread for every request): blocks
+   * private-network requests and plain-http requests to other hosts, whose names may resolve to LAN
+   * addresses.
+   */
+  fun shouldBlockRequest(url: String, isForMainFrame: Boolean, accept: String?): Boolean {
+    val host = trustedCanvasHostUrl
+    if (isForMainFrame) return verdict(url) is CanvasUrlPolicy.Verdict.Blocked
+    if (CanvasUrlPolicy.isPrivateNetworkRequest(url, host)) return true
+    val requestHost = CanvasUrlPolicy.hostOf(url)
+    if (url.startsWith("http://", ignoreCase = true) && requestHost != null) {
+      val documentHost = committedUrl?.let { CanvasUrlPolicy.hostOf(it) }
+      val canvasHost = host?.let { CanvasUrlPolicy.hostOf(it) }
+      if (requestHost != documentHost && requestHost != canvasHost) return true
+    }
+    if (accept?.trimStart()?.startsWith("text/html", ignoreCase = true) == true &&
+      verdict(url) == CanvasUrlPolicy.Verdict.PublicWeb
+    ) {
+      // A frame from another origin is now part of what snapshots capture.
+      if (committedDocumentHasUntrustedFrames.compareAndSet(false, true)) {
+        documentGeneration.incrementAndGet()
+      }
+    }
+    return false
+  }
+
+  /** WebViewClient.onPageStarted: Chromium reports this once the main-frame navigation commits. */
+  fun onPageStarted(url: String?) {
+    committedUrl = url
+    committedDocumentHasUntrustedFrames.set(false)
+    documentGeneration.incrementAndGet()
+    if (url != null && verdict(url) is CanvasUrlPolicy.Verdict.Blocked) {
+      this.url = null
+      reload()
+    }
   }
 
   fun currentUrl(): String? = url
@@ -80,7 +170,7 @@ class CanvasController {
   }
 
   private fun reload() {
-    val currentUrl = url
+    val currentUrl = url?.takeIf { verdict(it) !is CanvasUrlPolicy.Verdict.Blocked }
     withWebViewOnMain { wv ->
       if (currentUrl == null) {
         if (BuildConfig.DEBUG) {
@@ -131,6 +221,87 @@ class CanvasController {
         }
       }
     }
+
+  suspend fun currentDocument(): CanvasDocument =
+    withContext(Dispatchers.Main) {
+      val visible = webView?.url
+      val committed = committedUrl
+      val committedVerdict = committed?.let { verdict(it) } ?: CanvasUrlPolicy.Verdict.Trusted
+      val visibleVerdict = visible?.let { verdict(it) } ?: CanvasUrlPolicy.Verdict.Trusted
+      val untrustedFrames = committedDocumentHasUntrustedFrames.get()
+      val documentVerdict =
+        when {
+          committedVerdict is CanvasUrlPolicy.Verdict.Blocked -> committedVerdict
+          visibleVerdict is CanvasUrlPolicy.Verdict.Blocked -> visibleVerdict
+          committedVerdict == CanvasUrlPolicy.Verdict.Trusted &&
+            visibleVerdict == CanvasUrlPolicy.Verdict.Trusted &&
+            !untrustedFrames -> CanvasUrlPolicy.Verdict.Trusted
+          else -> CanvasUrlPolicy.Verdict.PublicWeb
+        }
+      CanvasDocument(documentGeneration.get(), committed, visible, documentVerdict)
+    }
+
+  /**
+   * Bundled canvas pages and the gateway canvas host are readable; any other page needs the user's
+   * confirmation on this device, scoped to that exact document.
+   */
+  suspend fun authorizeAgentRead(action: ReadAction): CanvasDocument {
+    val document = currentDocument()
+    when (val verdict = document.verdict) {
+      CanvasUrlPolicy.Verdict.Trusted -> return document
+      is CanvasUrlPolicy.Verdict.Blocked ->
+        throw CanvasReadException("CANVAS_READ_BLOCKED", "CANVAS_READ_BLOCKED: ${verdict.reason}")
+      CanvasUrlPolicy.Verdict.PublicWeb -> Unit
+    }
+    if (approvedReadDocument == document) return document
+    val origin = originLabel(document.committedUrl ?: document.visibleUrl)
+    val allowed = readConfirmer?.confirm(origin, action) ?: false
+    if (!allowed) {
+      throw CanvasReadException("CANVAS_READ_DENIED", "CANVAS_READ_DENIED: the user did not allow reading $origin")
+    }
+    if (currentDocument() != document) {
+      throw CanvasReadException(
+        "CANVAS_PAGE_CHANGED",
+        "CANVAS_PAGE_CHANGED: canvas page changed while waiting for approval",
+      )
+    }
+    approvedReadDocument = document
+    return document
+  }
+
+  /** Runs agent JavaScript and returns its result only if the page is still the authorized one. */
+  suspend fun eval(javaScript: String, authorizedFor: CanvasDocument): String {
+    requireCurrentDocument(authorizedFor)
+    val result = eval(javaScript)
+    requireCurrentDocument(authorizedFor)
+    return result
+  }
+
+  suspend fun snapshotBase64(
+    format: SnapshotFormat,
+    quality: Double?,
+    maxWidth: Int?,
+    authorizedFor: CanvasDocument,
+  ): String {
+    requireCurrentDocument(authorizedFor)
+    val result = snapshotBase64(format = format, quality = quality, maxWidth = maxWidth)
+    requireCurrentDocument(authorizedFor)
+    return result
+  }
+
+  private suspend fun requireCurrentDocument(document: CanvasDocument) {
+    if (currentDocument() != document) {
+      throw CanvasReadException("CANVAS_PAGE_CHANGED", "CANVAS_PAGE_CHANGED: canvas page changed during the request")
+    }
+  }
+
+  private fun originLabel(url: String?): String {
+    if (url.isNullOrBlank()) return "the current canvas page"
+    val schemeEnd = url.indexOf("://")
+    if (schemeEnd < 0) return url
+    val authorityEnd = url.indexOfAny(charArrayOf('/', '?', '#'), startIndex = schemeEnd + 3)
+    return if (authorityEnd < 0) url else url.substring(0, authorityEnd)
+  }
 
   suspend fun snapshotPngBase64(maxWidth: Int?): String =
     withContext(Dispatchers.Main) {
