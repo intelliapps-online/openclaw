@@ -1,6 +1,7 @@
 package ai.openclaw.android.node
 
 import ai.openclaw.android.gateway.GatewaySession
+import java.net.URI
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -20,6 +21,21 @@ class A2UIHandler(
     if (raw.isBlank()) return null
     val base = raw.trimEnd('/')
     return "${base}/__openclaw__/a2ui/?platform=android"
+  }
+
+  /**
+   * Whether a canvas document may send A2UI actions into the agent session: the bundled scaffold
+   * asset, or any page on the origin of a canvas host advertised by the gateway.
+   */
+  fun isTrustedActionSource(documentUrl: String?): Boolean {
+    val url = documentUrl?.trim().orEmpty()
+    if (url.isEmpty()) return false
+    if (url == CanvasController.scaffoldAssetUrl) return true
+    val origin = httpOrigin(url) ?: return false
+    return listOf(getNodeCanvasHostUrl(), getOperatorCanvasHostUrl()).any { host ->
+      val trimmed = host?.trim().orEmpty()
+      trimmed.isNotEmpty() && httpOrigin(trimmed) == origin
+    }
   }
 
   suspend fun ensureA2uiReady(a2uiUrl: String): Boolean {
@@ -103,6 +119,23 @@ class A2UIHandler(
   }
 
   companion object {
+    /** Returns `scheme://host:port` (lowercase, explicit port) for http(s) URLs, else null. */
+    internal fun httpOrigin(raw: String): String? {
+      val uri = runCatching { URI(raw) }.getOrNull() ?: return null
+      val scheme = uri.scheme?.lowercase() ?: return null
+      val defaultPort =
+        when (scheme) {
+          "http" -> 80
+          "https" -> 443
+          else -> return null
+        }
+      // Registry-based or malformed authorities (e.g. "host:1234.evil") leave host null.
+      val host = uri.host?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
+      if (uri.rawUserInfo != null) return null
+      val port = if (uri.port == -1) defaultPort else uri.port
+      return "$scheme://$host:$port"
+    }
+
     const val a2uiReadyCheckJS: String =
       """
       (() => {
