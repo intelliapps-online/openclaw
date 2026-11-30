@@ -78,6 +78,7 @@ Notes:
 - It is served from the Gateway HTTP server (same port as `gateway.port`, default `18789`).
 - The iOS node auto-navigates to A2UI on connect when a canvas host URL is advertised.
 - Return to the built-in scaffold with `canvas.navigate` and `{"url":""}`.
+- Use the canvas host URL the Gateway advertises to the node; other private-network and `file://` URLs are refused, and `canvas.eval` / `canvas.snapshot` on other pages ask for confirmation on the device (see [Canvas URL policy](/nodes#canvas-url-policy)).
 
 ### Canvas eval / snapshot
 

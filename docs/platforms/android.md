@@ -135,6 +135,8 @@ openclaw nodes invoke --node "<Android Node>" --command canvas.navigate --params
 
 Tailnet (optional): if both devices are on Tailscale, use a MagicDNS name or tailnet IP instead of `.local`, e.g. `http://<gateway-magicdns>:18789/__openclaw__/canvas/`.
 
+Use the same host the node uses to connect to the Gateway: the canvas host is the only private-network address the canvas loads (see [Canvas URL policy](/nodes#canvas-url-policy)).
+
 This server injects a live-reload client into HTML and reloads on file changes.
 The A2UI host lives at `http://<gateway-host>:18789/__openclaw__/a2ui/`.
 
