@@ -64,10 +64,10 @@ export function extractMentionedJids(rawMessage: proto.IMessage | undefined): st
     return undefined;
   }
 
+  // Only the current message's own mentions count. Mentions inside contextInfo.quotedMessage
+  // belong to the quoted message and are attacker-replayable; reply-to-self is gated separately.
   const candidates: Array<string[] | null | undefined> = [
     message.extendedTextMessage?.contextInfo?.mentionedJid,
-    message.extendedTextMessage?.contextInfo?.quotedMessage?.extendedTextMessage?.contextInfo
-      ?.mentionedJid,
     message.imageMessage?.contextInfo?.mentionedJid,
     message.videoMessage?.contextInfo?.mentionedJid,
     message.documentMessage?.contextInfo?.mentionedJid,
